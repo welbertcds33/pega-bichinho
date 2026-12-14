@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pega o Bichinho</title>
+<meta name="claude:search" content="Jogo infantil de mouse para bebês e crianças pequenas. Um bichinho grande passeia pela tela; ao encostar ou clicar nele aparecem confetes, estrelas e sons.">
+<link rel="icon" href="data:,">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #8fd3ff; }
+  canvas { display: block; width: 100vw; height: 100vh; cursor: none; touch-action: none; user-select: none; }
+</style>
+</head>
+<body>
+<canvas id="tela"></canvas>
+<script>
+// ===== Ajustes para os pais =====
+const AJUSTES = {
+  tamanho: 0.26,          // tamanho do bichinho (fração da tela)
+  velocidade: 0.13,       // velocidade passeando (telas por segundo)
+  fuga: 0.30,             // velocidade fugindo (telas por segundo)
+  pegarSemClicar: true,   // encostar o mouse já conta
+  comecarFacil: true,     // primeiros bichinhos parados e pertinho do mouse
+  rastro: true,           // estrelinhas e som sempre que o mouse se mexe
+  ajudaDepois: 2.5,       // segundos parado até mostrar o caminho
+  falarNome: true         // o computador fala o nome do bichinho
+};
+
+const BICHOS = [
+  { icone: '🐶', nome: 'Cachorro', som: 'Au au!' },
+  { icone: '🐱', nome: 'Gato',     som: 'Miau!' },
+  { icone: '🐸', nome: 'Sapo',     som: 'Croac croac!' },
+  { icone: '🐮', nome: 'Vaca',     som: 'Muuu!' },
+  { icone: '🐷', nome: 'Porquinho', som: 'Óinc óinc!' },
+  { icone: '🐥', nome: 'Pintinho', som: 'Piu piu!' },
+  { icone: '🐝', nome: 'Abelha',   som: 'Bzzz!' },
+  { icone: '🦁', nome: 'Leão',     som: 'Roar!' },
+  { icone: '🐟', nome: 'Peixe',    som: 'Glub glub!' },
+  { icone: '🦋', nome: 'Borboleta', som: 'Que linda!' }
+];
+const CORES = ['#ff3d6e', '#ff9f1c', '#ffe135', '#4cd964', '#2ec4ff', '#8b5cf6', '#ff66d8'];
+
+const tela = document.getElementById('tela');
+const ctx = tela.getContext('2d');
+let L = 0, A = 0, U = 0;
+
+function ajustarTela() {
+  const d = window.devicePixelRatio || 1;
+  L = window.innerWidth; A = window.innerHeight; U = Math.min(L, A);
+  tela.width = L * d; tela.height = A * d;
+  ctx.setTransform(d, 0, 0, d, 0, 0);
+}
+window.addEventListener('resize', ajustarTela);
+ajustarTela();
+
+const sorteia = lista => lista[Math.floor(Math.random() * lista.length)];
+const entre = (a, b) => a + Math.random() * (b - a);
+
+// ===== Som =====
+let audio = null;
+function nota(freq, inicio, duracao, tipo = 'triangle', volume = 0.18) {
+  if (!audio) return;
+  const t = audio.currentTime + inicio;
+  const o = audio.createOscillator(), g = audio.createGain();
+  o.type = tipo; o.frequency.setValueAtTime(freq, t);
+  g.gain.setValueAtTime(0, t);
+  g.gain.linearRampToValueAtTime(volume, t + 0.02);
+  g.gain.exponentialRampToValueAtTime(0.001, t + duracao);
+  o.connect(g).connect(audio.destination);
+  o.start(t); o.stop(t + duracao);
+}
+function musicaVitoria(grande) {
+  [523, 659, 784, 1047].forEach((f, i) => nota(f, i * 0.11, 0.35));
+  if (grande) [784, 988, 1175, 1568, 1175, 1568].forEach((f, i) => nota(f, 0.55 + i * 0.13, 0.4));
+}
+function falar(texto) {
+  if (!AJUSTES.falarNome || !window.speechSynthesis) return;
+  speechSynthesis.cancel();
+  const f = new SpeechSynthesisUtterance(texto);
+  f.lang = 'pt-BR'; f.rate = 0.9; f.pitch = 1.3;
+  const voz = speechSynthesis.getVoices().find(v => v.lang.replace('_', '-') === 'pt-BR');
+  if (voz) f.voice = voz;
+  speechSynthesis.speak(f);
+}
+
+// ===== Câmera (opcional) =====
+// A imagem é analisada só neste computador: nada é gravado nem enviado.
+const cam = { ligada: false, estado: '', video: null, cv: null, cx: null,
+              antes: null, lidoEm: 0, mexeuEm: -1e9, carga: 0 };
+
+async function ligarCamera() {
+  if (cam.ligada || cam.estado === 'pedindo') return;
+  cam.estado = 'pedindo';
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 }, audio: false });
+    const v = document.createElement('video');
+    v.muted = true; v.playsInline = true; v.srcObject = stream;
+    await v.play();
+    cam.video = v;
+    cam.cv = document.createElement('canvas');
+    cam.cx = cam.cv.getContext('2d', { willReadFrequently: true });
+    cam.ligada = true; cam.estado = '';
+  } catch (erro) { cam.estado = 'falhou'; }
+}
+
+// espelhada e preenchendo a área toda, como um espelho
+function desenhaCamera(c, w, h) {
+  const v = cam.video, e = Math.max(w / v.videoWidth, h / v.videoHeight);
+  const vw = v.videoWidth * e, vh = v.videoHeight * e;
+  c.save(); c.translate(w, 0); c.scale(-1, 1);
+  c.drawImage(v, (w - vw) / 2, (h - vh) / 2, vw, vh);
+  c.restore();
+}
+
+// compara um quadro com o anterior para achar onde houve movimento
+function olhaCamera(agora) {
+  if (!cam.ligada || agora - cam.lidoEm < 66 || !cam.video.videoWidth) return;
+  cam.lidoEm = agora;
+  const w = 96, h = Math.max(1, Math.round(w * A / L));
+  if (cam.cv.width !== w || cam.cv.height !== h) { cam.cv.width = w; cam.cv.height = h; cam.antes = null; }
+  desenhaCamera(cam.cx, w, h);
+  const d = cam.cx.getImageData(0, 0, w, h).data;
+  const cinza = new Uint8Array(w * h);
+  for (let i = 0; i < cinza.length; i++) cinza[i] = (d[i * 4] + d[i * 4 + 1] * 2 + d[i * 4 + 2]) >> 2;
+  const antes = cam.antes; cam.antes = cinza;
+  if (!antes) return;
+
+  const cacando = estado === 'caca';
+  const raio = cacando ? bicho.tam * 0.6 : 0;
+  let total = 0, somaX = 0, somaY = 0, area = 0, noBicho = 0;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const px = (x + 0.5) * L / w, py = (y + 0.5) * A / h, i = y * w + x;
+    const dentro = cacando && Math.hypot(px - bicho.x, py - bicho.y) < raio;
+    if (dentro) area++;
+    if (Math.abs(cinza[i] - antes[i]) > 28) { total++; somaX += px; somaY += py; if (dentro) noBicho++; }
+  }
+  const parte = total / cinza.length;
+  // quase nada é ruído; a tela quase toda é mudança de luz ou câmera balançando
+  if (parte < 0.008 || parte > 0.5) { cam.carga = Math.max(0, cam.carga - 0.15); return; }
+
+  cam.mexeuEm = agora;
+  if (estado !== 'inicio') particulas.push({
+    x: somaX / total, y: somaY / total, vx: entre(-0.1, 0.1) * U, vy: -0.15 * U,
+    r: 0.018 * U, cor: sorteia(CORES), vida: 0.8, giro: entre(0, 6), estrela: true
+  });
+  const acenando = cacando && agora - bicho.nasceu > 1200 && area > 0 && noBicho / area > 0.18;
+  cam.carga = Math.max(0, cam.carga + (acenando ? 0.34 : -0.15));
+  if (cam.carga >= 1) { cam.carga = 0; pegou(); }
+}
+
+// botão da câmera na tela inicial
+const botaoCamera = () => ({ x: L * 0.02, y: A * 0.02, w: U * 0.42, h: U * 0.09 });
+
+// ===== Estado =====
+let estado = 'inicio';     // inicio | caca | festa
+let bicho = null, ultimoBicho = null;
+let particulas = [], ondas = [];
+let pontos = 0, festaAte = 0, festaGrande = false, proximoFogo = 0;
+const mouse = { x: L / 2, y: A / 2, mexeuEm: -1e9 };
+let rastroEm = 0, proximoConvite = 0;
+
+// 0 = parado e pertinho, 1 = devagar e um pouco longe, 2 = normal
+const fase = () => !AJUSTES.comecarFacil ? 2 : pontos < 3 ? 0 : pontos < 7 ? 1 : 2;
+
+function novoBicho() {
+  let escolha;
+  do { escolha = sorteia(BICHOS); } while (escolha === ultimoBicho);
+  ultimoBicho = escolha;
+  const tam = U * AJUSTES.tamanho;
+  // nasce longe do mouse
+  let x, y, melhor = -1;
+  for (let i = 0; i < 12; i++) {
+    const px = entre(tam, L - tam), py = entre(tam, A - tam);
+    const d = Math.hypot(px - mouse.x, py - mouse.y);
+    if (d > melhor) { melhor = d; x = px; y = py; }
+  }
+  if (fase() < 2) {
+    // pertinho do mouse, na direção do meio da tela
+    const rumo = Math.atan2(A / 2 - mouse.y, L / 2 - mouse.x || 1);
+    const d = tam * (fase() === 0 ? 1.1 : 1.8);
+    x = Math.max(tam * 0.6, Math.min(L - tam * 0.6, mouse.x + Math.cos(rumo) * d));
+    y = Math.max(tam * 0.6, Math.min(A - tam * 0.6, mouse.y + Math.sin(rumo) * d));
+  }
+  if (cam.ligada) {
+    // no alto e nas laterais, longe do rosto, para a criança levantar a mão
+    x = L * (Math.random() < 0.5 ? entre(0.18, 0.3) : entre(0.7, 0.82));
+    y = Math.max(tam * 0.6, A * entre(0.25, 0.5));
+  }
+  cam.carga = 0;
+  const ang = entre(0, Math.PI * 2);
+  bicho = { ...escolha, x, y, tam, vx: Math.cos(ang), vy: Math.sin(ang),
+            nasceu: performance.now(), perseguido: 0 };
+  estado = 'caca';
+  nota(440, 0, 0.15, 'sine'); nota(660, 0.1, 0.2, 'sine');
+}
+
+function explode(x, y, quantidade, forca) {
+  for (let i = 0; i < quantidade; i++) {
+    const a = entre(0, Math.PI * 2), v = entre(0.2, 1) * forca;
+    particulas.push({
+      x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - forca * 0.25,
+      r: entre(0.008, 0.022) * U, cor: sorteia(CORES), vida: entre(1, 2.2),
+      giro: entre(0, 6), estrela: Math.random() < 0.5
+    });
+  }
+}
+
+function pegou() {
+  estado = 'festa';
+  pontos++;
+  festaGrande = pontos % 5 === 0;
+  festaAte = performance.now() + (festaGrande ? 5000 : 3000);
+  proximoFogo = 0;
+  explode(bicho.x, bicho.y, 160, U * 1.1);
+  for (let i = 0; i < 4; i++) ondas.push({ x: bicho.x, y: bicho.y, r: -i * U * 0.12, cor: sorteia(CORES) });
+  musicaVitoria(festaGrande);
+  falar(festaGrande ? `Muito bem! ${bicho.nome}! ${bicho.som}` : `${bicho.nome}! ${bicho.som}`);
+}
+
+function sobreOBicho(folga) {
+  return Math.hypot(mouse.x - bicho.x, mouse.y - bicho.y) < bicho.tam * folga;
+}
+
+// ===== Controles =====
+// com o mouse preso no jogo, o cursor anda pelo deslocamento
+const preso = () => document.pointerLockElement === tela;
+function prenderMouse() {
+  if (preso() || !tela.requestPointerLock) return;
+  try { tela.requestPointerLock()?.catch(() => {}); } catch {}
+}
+
+window.addEventListener('pointermove', e => {
+  const agora = performance.now();
+  if (preso()) {
+    mouse.x = Math.max(0, Math.min(L, mouse.x + e.movementX));
+    mouse.y = Math.max(0, Math.min(A, mouse.y + e.movementY));
+  } else { mouse.x = e.clientX; mouse.y = e.clientY; }
+  mouse.mexeuEm = agora;
+  // resposta na hora: mexeu a mão, aparece estrela e toca um som
+  if (AJUSTES.rastro && estado !== 'inicio' && agora - rastroEm > 90) {
+    rastroEm = agora;
+    for (let i = 0; i < 3; i++) particulas.push({
+      x: mouse.x, y: mouse.y, vx: entre(-0.12, 0.12) * U, vy: entre(-0.2, 0.05) * U,
+      r: entre(0.012, 0.022) * U, cor: sorteia(CORES), vida: 0.9, giro: entre(0, 6), estrela: true
+    });
+    // quanto mais alto na tela, mais agudo
+    const escala = [392, 440, 523, 587, 659, 784, 880];
+    const i = Math.floor((1 - mouse.y / A) * escala.length);
+    nota(escala[Math.max(0, Math.min(escala.length - 1, i))], 0, 0.18, 'sine', 0.07);
+  }
+});
+window.addEventListener('pointerdown', e => {
+  e.preventDefault();
+  if (e.button !== 0 && e.button !== 2) return;   // só botão esquerdo e direito
+  if (!preso()) { mouse.x = e.clientX; mouse.y = e.clientY; }
+  if (estado === 'inicio' && !cam.ligada) {
+    const b = botaoCamera();
+    // não prende o mouse: o adulto precisa dele para permitir a câmera
+    if (mouse.x >= b.x && mouse.x <= b.x + b.w && mouse.y >= b.y && mouse.y <= b.y + b.h) { ligarCamera(); return; }
+  }
+  prenderMouse();
+  if (!audio) audio = new (window.AudioContext || window.webkitAudioContext)();
+  audio.resume();
+  // em tela cheia, o Chrome e o Edge deixam a página segurar Esc, Alt+Tab e a tecla Windows
+  if (!document.fullscreenElement) document.documentElement.requestFullscreen?.()
+    .then(() => navigator.keyboard?.lock?.()).catch(() => {});
+
+  if (estado === 'inicio') { novoBicho(); return; }
+  // todo clique dá uma resposta
+  explode(mouse.x, mouse.y, 14, U * 0.35);
+  if (estado === 'caca' && sobreOBicho(0.8)) pegou();
+  else nota(sorteia([392, 440, 523, 587]), 0, 0.15, 'sine', 0.12);
+});
+['contextmenu', 'dragstart', 'selectstart', 'auxclick', 'wheel'].forEach(tipo =>
+  window.addEventListener(tipo, e => e.preventDefault(), { passive: false }));
+// botões de voltar, avançar e do meio do mouse
+['mousedown', 'mouseup'].forEach(tipo =>
+  window.addEventListener(tipo, e => { if (e.button !== 0 && e.button !== 2) e.preventDefault(); }));
+// teclado: ignora teclas e atalhos que o navegador deixa a página segurar
+['keydown', 'keyup'].forEach(tipo =>
+  window.addEventListener(tipo, e => e.preventDefault()));
+
+// ===== Movimento =====
+function atualiza(dt, agora) {
+  if (estado === 'caca') {
+    const b = bicho;
+    const dx = b.x - mouse.x, dy = b.y - mouse.y;
+    const dist = Math.hypot(dx, dy) || 1;
+    let vel = AJUSTES.velocidade * U * [0, 0.5, 1][fase()] * (cam.ligada ? 0.3 : 1);
+
+    // parado há um tempo: chama a criança
+    const parado = agora - Math.max(mouse.mexeuEm, cam.mexeuEm, b.nasceu);
+    if (parado < AJUSTES.ajudaDepois * 1000) proximoConvite = 0;
+    else if (agora > proximoConvite) {
+      falar(`${cam.ligada ? 'Levanta' : 'Mexe'} a mãozinha! Pega o ${b.nome}!`.replace(/o (Vaca|Abelha|Borboleta)/, 'a $1'));
+      proximoConvite = agora + 7000;
+    }
+
+    if (fase() === 2 && dist < b.tam * 1.8 && agora - mouse.mexeuEm < 400) {
+      b.perseguido += dt;
+      // foge, mas vai cansando para a criança sempre conseguir
+      const cansaco = Math.max(0.2, 1 - b.perseguido / 3);
+      vel = AJUSTES.fuga * U * cansaco;
+      b.vx += (dx / dist - b.vx) * Math.min(1, dt * 5);
+      b.vy += (dy / dist - b.vy) * Math.min(1, dt * 5);
+    } else {
+      const a = Math.atan2(b.vy, b.vx) + entre(-2, 2) * dt;
+      b.vx = Math.cos(a); b.vy = Math.sin(a);
+    }
+
+    const n = Math.hypot(b.vx, b.vy) || 1;
+    b.x += b.vx / n * vel * dt;
+    b.y += b.vy / n * vel * dt;
+
+    const m = b.tam * 0.6;
+    if (b.x < m)     { b.x = m;     b.vx = Math.abs(b.vx); }
+    if (b.x > L - m) { b.x = L - m; b.vx = -Math.abs(b.vx); }
+    if (b.y < m)     { b.y = m;     b.vy = Math.abs(b.vy); }
+    if (b.y > A - m) { b.y = A - m; b.vy = -Math.abs(b.vy); }
+
+    if (AJUSTES.pegarSemClicar && agora - b.nasceu > 800 &&
+        agora - mouse.mexeuEm < 200 && sobreOBicho(fase() === 0 ? 0.65 : 0.45)) pegou();
+  }
+
+  if (estado === 'festa') {
+    if (agora > proximoFogo) {
+      explode(entre(0.1, 0.9) * L, entre(0.1, 0.6) * A, festaGrande ? 90 : 40, U * 0.7);
+      proximoFogo = agora + (festaGrande ? 300 : 600);
+    }
+    if (agora > festaAte) novoBicho();
+  }
+
+  for (const p of particulas) {
+    p.x += p.vx * dt; p.y += p.vy * dt;
+    p.vy += U * 0.6 * dt; p.vx *= 1 - dt; p.vida -= dt; p.giro += dt * 5;
+  }
+  particulas = particulas.filter(p => p.vida > 0);
+  for (const o of ondas) o.r += U * 1.1 * dt;
+  ondas = ondas.filter(o => o.r < Math.max(L, A));
+}
+
+// ===== Desenho =====
+function estrela(x, y, r, cor, giro) {
+  ctx.beginPath();
+  for (let i = 0; i < 10; i++) {
+    const a = giro + i * Math.PI / 5, raio = i % 2 ? r * 0.45 : r;
+    ctx.lineTo(x + Math.cos(a) * raio, y + Math.sin(a) * raio);
+  }
+  ctx.closePath(); ctx.fillStyle = cor; ctx.fill();
+}
+
+function emoji(icone, x, y, tam, angulo = 0, escala = 1) {
+  ctx.save();
+  ctx.translate(x, y); ctx.rotate(angulo); ctx.scale(escala, escala);
+  ctx.font = `${tam}px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif`;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#000';
+  ctx.fillText(icone, 0, tam * 0.05);
+  ctx.restore();
+}
+
+function halo(x, y, r) {
+  const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+  g.addColorStop(0, 'rgba(255,255,255,.95)');
+  g.addColorStop(0.6, 'rgba(255,255,255,.55)');
+  g.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = g;
+  ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+}
+
+function texto(t, y, tam, cor) {
+  ctx.font = `900 ${tam}px "Segoe UI", sans-serif`;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.lineJoin = 'round'; ctx.lineWidth = tam * 0.2; ctx.strokeStyle = '#fff';
+  ctx.strokeText(t, L / 2, y, L * 0.95);
+  ctx.fillStyle = cor; ctx.fillText(t, L / 2, y, L * 0.95);
+}
+
+function desenha(agora) {
+  const s = agora / 1000;
+  const ceu = ctx.createLinearGradient(0, 0, 0, A);
+  ceu.addColorStop(0, '#6ec6ff'); ceu.addColorStop(1, '#d4f1ff');
+  ctx.fillStyle = ceu; ctx.fillRect(0, 0, L, A);
+
+  if (cam.ligada && cam.video.videoWidth) {
+    // a criança se vê como num espelho
+    desenhaCamera(ctx, L, A);
+    ctx.fillStyle = 'rgba(180,225,255,.25)'; ctx.fillRect(0, 0, L, A);
+  } else {
+    // grama
+    ctx.fillStyle = '#7ed957';
+    ctx.beginPath(); ctx.moveTo(0, A);
+    for (let x = 0; x <= L + 40; x += 40) ctx.lineTo(x, A * 0.82 + Math.sin(x / L * 9) * U * 0.03);
+    ctx.lineTo(L, A); ctx.fill();
+  }
+
+  for (const o of ondas) {
+    if (o.r <= 0) continue;
+    ctx.beginPath(); ctx.arc(o.x, o.y, o.r, 0, Math.PI * 2);
+    ctx.lineWidth = U * 0.035; ctx.strokeStyle = o.cor; ctx.stroke();
+  }
+
+  if (estado === 'inicio') {
+    const pulso = 1 + Math.sin(s * 4) * 0.06;
+    texto('Pega o Bichinho!', A * 0.22, U * 0.12, '#ff3d6e');
+    halo(L / 2, A * 0.55, U * 0.25);
+    emoji('🐶', L / 2, A * 0.55, U * 0.24, Math.sin(s * 3) * 0.12, pulso);
+    texto('Clique para brincar', A * 0.86, U * 0.065, '#3b5bdb');
+
+    const b = botaoCamera();
+    ctx.fillStyle = cam.ligada ? '#2b8a3e' : '#3b5bdb';
+    ctx.fillRect(b.x, b.y, b.w, b.h);
+    ctx.font = `700 ${b.h * 0.34}px "Segoe UI", sans-serif`;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#fff';
+    ctx.fillText(cam.ligada ? '📷 Câmera ligada'
+                 : cam.estado === 'pedindo' ? '📷 Permita a câmera…'
+                 : cam.estado === 'falhou' ? '📷 Câmera indisponível'
+                 : '📷 Usar a câmera', b.x + b.w / 2, b.y + b.h / 2, b.w * 0.94);
+  }
+
+  if (estado === 'caca') {
+    const b = bicho;
+    // o relógio do quadro pode ser um pouco anterior ao clique
+    const entrada = Math.max(0, Math.min(1, (agora - b.nasceu) / 400));
+    const pulo = Math.sin(s * 7) * b.tam * 0.05;
+    halo(b.x, b.y, b.tam * 0.8 * entrada);
+    emoji(b.icone, b.x, b.y + pulo, b.tam, Math.sin(s * 5) * 0.12, entrada);
+  }
+
+  if (estado === 'festa') {
+    const b = bicho;
+    for (let i = 0; i < 8; i++) {
+      const a = s * 2 + i * Math.PI / 4;
+      estrela(L / 2 + Math.cos(a) * U * 0.34, A * 0.46 + Math.sin(a) * U * 0.34,
+              U * 0.045, CORES[i % CORES.length], s * 3);
+    }
+    halo(L / 2, A * 0.46, U * 0.33);
+    emoji(b.icone, L / 2, A * 0.46, U * 0.42, Math.sin(s * 9) * 0.25, 1 + Math.sin(s * 8) * 0.1);
+    texto(festaGrande ? 'MUITO BEM!' : b.som, A * 0.87, U * 0.13,
+          CORES[Math.floor(s * 2) % 2 ? 0 : 5]);
+  }
+
+  for (const p of particulas) {
+    ctx.globalAlpha = Math.min(1, p.vida);
+    if (p.estrela) estrela(p.x, p.y, p.r * 1.5, p.cor, p.giro);
+    else { ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fillStyle = p.cor; ctx.fill(); }
+  }
+  ctx.globalAlpha = 1;
+
+  // parado: mostra o caminho do mouse até o bichinho
+  const esperando = estado === 'caca' &&
+    agora - Math.max(mouse.mexeuEm, cam.mexeuEm, bicho.nasceu) > AJUSTES.ajudaDepois * 1000;
+  if (esperando && cam.ligada) {
+    // mãozinha acenando em cima do bichinho
+    emoji('🖐️', bicho.x, bicho.y + bicho.tam * 0.55, U * 0.18, Math.sin(s * 8) * 0.4);
+  } else if (esperando) {
+    const dx = bicho.x - mouse.x, dy = bicho.y - mouse.y;
+    for (let i = 1; i < 8; i++) {
+      const p = i / 8;
+      estrela(mouse.x + dx * p, mouse.y + dy * p,
+              U * (0.018 + 0.008 * Math.max(0, Math.sin(s * 8 - i))), '#fff', 0);
+    }
+    const p = (s / 1.6) % 1;
+    const x = mouse.x + dx * p, y = mouse.y + dy * p;
+    estrela(x, y, U * 0.05, 'rgba(255,204,0,.6)', -Math.PI / 2);
+    emoji('🖐️', x + U * 0.05, y + U * 0.09, U * 0.15);
+  }
+
+  // cursor gigante, que cresce quando a mão mexe
+  const mexendo = agora - mouse.mexeuEm < 150;
+  const r = U * (mexendo ? 0.075 : 0.055 + Math.sin(s * 5) * 0.006);
+  estrela(mouse.x, mouse.y, r * 1.3, '#fff', -Math.PI / 2);
+  estrela(mouse.x, mouse.y, r, '#ffcc00', -Math.PI / 2);
+}
+
+let antes = performance.now();
+function quadro(agora) {
+  const dt = Math.min(0.05, Math.max(0, (agora - antes) / 1000));
+  antes = agora;
+  olhaCamera(agora);
+  atualiza(dt, agora);
+  desenha(agora);
+  requestAnimationFrame(quadro);
+}
+requestAnimationFrame(quadro);
+</script>
+</body>
+</html>
