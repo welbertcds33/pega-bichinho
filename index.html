@@ -87,7 +87,8 @@ function falar(texto) {
 // A imagem é analisada só neste computador: nada é gravado nem enviado.
 const cam = { ligada: false, estado: '', video: null, cv: null, cx: null,
               antes: null, lidoEm: 0, mexeuEm: -1e9, carga: 0,
-              modo: '', detector: null, quadro: -1, maos: [], vistaEm: -1e9 };
+              modo: '', detector: null, quadro: -1, maos: [], vistaEm: -1e9,
+              rosto: null, cabecas: [], rostoEm: -1e9 };
 
 // Reconhecedor de mãos do Google (MediaPipe). Baixado da internet; roda no próprio computador.
 const MEDIAPIPE = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
@@ -106,11 +107,93 @@ async function carregarDetector() {
     });
     cam.detector = await criar('GPU').catch(() => criar('CPU'));
     cam.modo = 'mao';
+    carregarRosto(arquivos);
   } catch (erro) {
     console.warn('Sem reconhecimento de mão, usando só o movimento:', erro);
     cam.modo = 'movimento';
   }
 }
+
+// reconhecedor de rosto, para saber onde está a cabeça na brincadeira da chuva
+const MODELO_ROSTO = 'https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite';
+async function carregarRosto(arquivos) {
+  try {
+    const { FaceDetector } = await import(MEDIAPIPE + '/vision_bundle.mjs');
+    const criar = delegate => FaceDetector.createFromOptions(arquivos, {
+      baseOptions: { modelAssetPath: MODELO_ROSTO, delegate }, runningMode: 'VIDEO'
+    });
+    cam.rosto = await criar('GPU').catch(() => criar('CPU'));
+  } catch (erro) { console.warn('Sem reconhecimento de rosto:', erro); }
+}
+
+function olhaRosto(agora) {
+  const achado = cam.rosto.detectForVideo(cam.video, agora);
+  const cabecas = (achado.detections || []).map(({ boundingBox: c }) => {
+    const v = cam.video;
+    const meio = pontoNaTela({ x: (c.originX + c.width / 2) / v.videoWidth, y: (c.originY + c.height / 2) / v.videoHeight });
+    const largura = c.width * Math.max(L / v.videoWidth, A / v.videoHeight);
+    return { x: meio.x, y: meio.y - largura * 0.1, r: largura * 0.6 };
+  });
+  if (cabecas.length) { cam.cabecas = cabecas; cam.rostoEm = agora; }
+  else if (agora - cam.rostoEm > 300) cam.cabecas = [];
+}
+
+// ===== Brincadeira da chuva =====
+const BONS = ['🍎', '🍌', '🍓', '⭐', '🎈', '🍊'];
+const chuva = { coisas: [], proxima: 0, conta: 0, pegas: 0, aviso: '', avisoAte: 0 };
+
+function comecarChuva() {
+  estado = 'chuva';
+  Object.assign(chuva, { coisas: [], proxima: performance.now() + 500, conta: 0, pegas: 0, avisoAte: 0 });
+  falar('Pega com a mãozinha! Foge da água!');
+}
+
+function avisa(texto, agora) { chuva.aviso = texto; chuva.avisoAte = agora + 900; }
+
+function atualizaChuva(dt, agora) {
+  if (agora > chuva.proxima && chuva.coisas.length < 3) {
+    chuva.proxima = agora + 1700;
+    const agua = ++chuva.conta % 3 === 0;   // a cada três, uma gota
+    const r = U * 0.085;
+    let x = L * entre(0.12, 0.88);
+    // a gota cai onde a cabeça está, para a criança precisar desviar
+    if (agua && cam.cabecas.length) x = cam.cabecas[0].x;
+    chuva.coisas.push({ x, y: -r, r, agua, icone: agua ? '💧' : sorteia(BONS), v: U * entre(0.16, 0.22) });
+  }
+
+  for (const c of chuva.coisas) {
+    c.y += c.v * dt;
+    if (c.agua) {
+      if (cam.cabecas.some(h => Math.hypot(c.x - h.x, c.y - h.y) < h.r + c.r * 0.5)) {
+        c.fim = true;
+        for (let i = 0; i < 50; i++) particulas.push({
+          x: c.x, y: c.y, vx: entre(-0.5, 0.5) * U, vy: entre(-0.6, 0.1) * U,
+          r: entre(0.008, 0.02) * U, cor: sorteia(['#2ec4ff', '#1c7ed6', '#ffffff']), vida: 1.2, giro: 0, estrela: false
+        });
+        nota(300, 0, 0.2, 'sine'); nota(180, 0.1, 0.3, 'sine');
+        avisa('SPLASH!', agora);
+      }
+    } else {
+      const comMao = cam.maos.some(m => m.pontos.some(p => Math.hypot(c.x - p.x, c.y - p.y) < c.r * 1.3));
+      const comMouse = agora - mouse.mexeuEm < 200 && Math.hypot(c.x - mouse.x, c.y - mouse.y) < c.r * 1.3;
+      if (comMao || comMouse) {
+        c.fim = true;
+        explode(c.x, c.y, 50, U * 0.7);
+        ondas.push({ x: c.x, y: c.y, r: 0, cor: sorteia(CORES) });
+        musicaVitoria(false);
+        if (++chuva.pegas % 5 === 0) {
+          for (let i = 0; i < 5; i++) explode(entre(0.1, 0.9) * L, entre(0.1, 0.6) * A, 60, U * 0.8);
+          musicaVitoria(true); falar('Muito bem!'); avisa('MUITO BEM!', agora);
+        } else avisa('PEGOU!', agora);
+      }
+    }
+    if (c.y > A + c.r) c.fim = true;
+  }
+  chuva.coisas = chuva.coisas.filter(c => !c.fim);
+}
+
+const botaoChuva = () => ({ x: L - L * 0.02 - U * 0.42, y: A * 0.02, w: U * 0.42, h: U * 0.09 });
+const dentroDe = b => mouse.x >= b.x && mouse.x <= b.x + b.w && mouse.y >= b.y && mouse.y <= b.y + b.h;
 
 // posição de um ponto da mão na tela (mesmo espelho e recorte da imagem)
 function pontoNaTela(p) {
@@ -122,6 +205,7 @@ function pontoNaTela(p) {
 function olhaMao(agora) {
   if (cam.video.currentTime === cam.quadro) return;
   cam.quadro = cam.video.currentTime;
+  if (estado === 'chuva' && cam.rosto) olhaRosto(agora);
   const achado = cam.detector.detectForVideo(cam.video, agora);
   const maos = (achado.landmarks || []).map(pontos => {
     const naTela = pontos.map(pontoNaTela);
@@ -328,7 +412,7 @@ window.addEventListener('pointerdown', e => {
   if (!document.fullscreenElement) document.documentElement.requestFullscreen?.()
     .then(() => navigator.keyboard?.lock?.()).catch(() => {});
 
-  if (estado === 'inicio') { novoBicho(); return; }
+  if (estado === 'inicio') { if (dentroDe(botaoChuva())) comecarChuva(); else novoBicho(); return; }
   // todo clique dá uma resposta
   explode(mouse.x, mouse.y, 14, U * 0.35);
   if (estado === 'caca' && sobreOBicho(0.8)) pegou();
@@ -392,6 +476,8 @@ function atualiza(dt, agora) {
     }
     if (agora > festaAte) novoBicho();
   }
+
+  if (estado === 'chuva') atualizaChuva(dt, agora);
 
   for (const p of particulas) {
     p.x += p.vx * dt; p.y += p.vy * dt;
@@ -480,6 +566,25 @@ function desenha(agora) {
                  : cam.estado === 'pedindo' ? '📷 Permita a câmera…'
                  : cam.estado === 'falhou' ? '📷 Câmera indisponível'
                  : '📷 Usar a câmera', b.x + b.w / 2, b.y + b.h / 2, b.w * 0.94);
+  }
+
+  if (estado === 'inicio') {
+    const b = botaoChuva();
+    ctx.fillStyle = '#e8590c'; ctx.fillRect(b.x, b.y, b.w, b.h);
+    ctx.font = `700 ${b.h * 0.34}px "Segoe UI", sans-serif`;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#fff';
+    ctx.fillText('🍎 Brincar de chuva', b.x + b.w / 2, b.y + b.h / 2, b.w * 0.94);
+  }
+
+  if (estado === 'chuva') {
+    for (const c of chuva.coisas) {
+      halo(c.x, c.y, c.r * 1.5);
+      emoji(c.icone, c.x, c.y, c.r * 2, c.agua ? 0 : Math.sin(s * 3 + c.x) * 0.2);
+    }
+    // coroa em cima da cabeça: mostra que o rosto foi reconhecido
+    for (const h of cam.cabecas) emoji('👑', h.x, h.y - h.r * 1.1, h.r * 0.9);
+    texto(`⭐ ${chuva.pegas}`, A * 0.07, U * 0.07, '#e8590c');
+    if (agora < chuva.avisoAte) texto(chuva.aviso, A * 0.87, U * 0.12, '#3b5bdb');
   }
 
   if (estado === 'caca') {
