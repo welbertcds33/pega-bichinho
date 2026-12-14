@@ -9,10 +9,27 @@
 <style>
   html, body { margin: 0; height: 100%; overflow: hidden; background: #8fd3ff; }
   canvas { display: block; width: 100vw; height: 100vh; cursor: none; touch-action: none; user-select: none; }
+  #pais { display: none; position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%);
+          width: min(440px, 90vw); max-height: 90vh; overflow: auto; background: #fff; color: #212529;
+          border: 6px solid #495057; padding: 16px 24px; font: 15px "Segoe UI", sans-serif; }
+  #pais label { display: block; margin: 10px 0; font-weight: 600; }
+  #pais input, #pais select { display: block; width: 100%; box-sizing: border-box; margin-top: 4px; padding: 8px; font: inherit; }
+  #pais button { padding: 10px 14px; margin-right: 8px; font: 600 15px "Segoe UI", sans-serif; }
 </style>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Playwrite+BR&display=swap">
 </head>
 <body>
 <canvas id="tela"></canvas>
+<div id="pais">
+  <h2>Tela dos pais</h2>
+  <label>Nome da menina (letras)<input id="nomeElaA" maxlength="14" autocomplete="off"></label>
+  <label>Nome do menino (brincadeiras)<input id="nomeEle" maxlength="14" autocomplete="off"></label>
+  <label>Outros nomes da família, separados por vírgula<input id="familia" maxlength="120" autocomplete="off"></label>
+  <label>Fase das letras<select id="fase"></select></label>
+  <p>Os nomes e o progresso ficam só neste computador.</p>
+  <button id="salvarPais">Salvar e fechar</button>
+  <button id="zerar">Zerar progresso</button>
+</div>
 <script>
 // ===== Ajustes para os pais =====
 const AJUSTES = {
@@ -368,6 +385,232 @@ function sobreOBicho(folga) {
   return Math.hypot(mouse.x - bicho.x, mouse.y - bicho.y) < bicho.tam * folga;
 }
 
+// ===== Letras (alfabetização) =====
+// Fases: o que aparece no pedido e como a letra vem escrita no bloco.
+const FASES = [
+  { nome: '1. Maiúsculas: ver e ouvir', escrita: 'maiuscula', mostra: true },
+  { nome: '2. Maiúsculas: só ouvir',    escrita: 'maiuscula', mostra: false },
+  { nome: '3. Minúsculas: ver e ouvir', escrita: 'minuscula', mostra: true },
+  { nome: '4. Minúsculas: só ouvir',    escrita: 'minuscula', mostra: false },
+  { nome: '5. Letra cursiva',           escrita: 'cursiva',   mostra: true }
+];
+const PALAVRAS = {
+  A: ['🐝', 'ABELHA'], E: ['⭐', 'ESTRELA'], I: ['🏝️', 'ILHA'], O: ['🥚', 'OVO'], U: ['🦄', 'UNICÓRNIO'],
+  B: ['🦋', 'BORBOLETA'], C: ['🏰', 'CASTELO'], D: ['🐉', 'DRAGÃO'], F: ['🧚', 'FADA'], G: ['🐱', 'GATO'],
+  H: ['🦛', 'HIPOPÓTAMO'], J: ['🐊', 'JACARÉ'], L: ['🦁', 'LEÃO'], M: ['🐒', 'MACACO'], N: ['☁️', 'NUVEM'],
+  P: ['👸', 'PRINCESA'], Q: ['🧀', 'QUEIJO'], R: ['🤴', 'REI'], S: ['🐸', 'SAPO'], T: ['🐢', 'TARTARUGA'],
+  V: ['🐮', 'VACA'], X: ['☕', 'XÍCARA'], Z: ['🦓', 'ZEBRA']
+};
+const ORDEM = 'AEIOUMPBLTSFVDNCGRJZHQX'.split('');
+const NOME_DA_LETRA = { A: 'á', B: 'bê', C: 'cê', D: 'dê', E: 'é', F: 'éfe', G: 'gê', H: 'agá', I: 'i', J: 'jota',
+  K: 'cá', L: 'éle', M: 'ême', N: 'êne', O: 'ó', P: 'pê', Q: 'quê', R: 'érre', S: 'ésse', T: 'tê', U: 'u',
+  V: 'vê', W: 'dáblio', X: 'xis', Y: 'ípsilon', Z: 'zê' };
+
+// nomes e progresso ficam só neste computador, nunca no arquivo publicado
+const CHAVE = 'pega-bichinho-dados';
+const dados = { nomeElaA: '', nomeEle: '', familia: '', fase: 0, liberadas: 5, acertos: 0, historico: [] };
+try { Object.assign(dados, JSON.parse(localStorage.getItem(CHAVE)) || {}); } catch {}
+const salvar = () => { try { localStorage.setItem(CHAVE, JSON.stringify(dados)); } catch {} };
+
+const semAcento = t => t.normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase();
+function nomesDaFamilia() {
+  return [dados.nomeElaA, dados.nomeEle, ...dados.familia.split(',')]
+    .map(n => n.trim()).filter(n => /^\p{L}/u.test(n));
+}
+// vogais, depois as iniciais dos nomes da família, depois as outras
+function letrasLiberadas() {
+  const iniciais = nomesDaFamilia().map(n => semAcento(n)[0]).filter(l => /[A-Z]/.test(l));
+  return [...new Set([...ORDEM.slice(0, 5), ...iniciais, ...ORDEM])].slice(0, Math.max(5, dados.liberadas));
+}
+function exemplo(letra) {
+  const nome = nomesDaFamilia().find(n => semAcento(n)[0] === letra);
+  if (nome && (!PALAVRAS[letra] || Math.random() < 0.6)) return ['😊', nome.toUpperCase()];
+  return PALAVRAS[letra] || ['⭐', letra];
+}
+
+const licao = { alvo: '', palavra: '', icone: '', blocos: [], erros: 0, sobre: null, desde: 0,
+                travaAte: 0, fim: 0, anterior: '' };
+
+function comecarLetras() { estado = 'letras'; novaLetra(); }
+
+function pedirLetra() {
+  const l = NOME_DA_LETRA[licao.alvo];
+  falar(`Pegue a letra ${l}. ${l}, de ${licao.palavra.toLowerCase()}.`);
+}
+
+function novaLetra() {
+  const lista = letrasLiberadas();
+  let alvo;
+  do { alvo = sorteia(lista); } while (alvo === licao.anterior);
+  const quantos = dados.historico.filter(Boolean).length < 3 ? 2 : 3;
+  const opcoes = [alvo];
+  while (opcoes.length < quantos) {
+    const outra = sorteia(lista);
+    if (!opcoes.includes(outra)) opcoes.push(outra);
+  }
+  opcoes.sort(() => Math.random() - 0.5);
+  const [icone, palavra] = exemplo(alvo);
+  Object.assign(licao, {
+    alvo, anterior: alvo, icone, palavra, erros: 0, sobre: null, fim: 0,
+    travaAte: performance.now() + 1500,
+    blocos: opcoes.map((letra, i) => ({ letra, i, total: opcoes.length, tremeAte: 0 }))
+  });
+  pedirLetra();
+}
+
+// posição calculada a cada quadro, para acompanhar o tamanho da tela
+function lugarDoBloco(b) {
+  const lado = Math.min(U * 0.27, L * 0.24);
+  const x = b.total === 2 ? [0.24, 0.76][b.i] : [0.17, 0.5, 0.83][b.i];
+  return { x: L * x, y: A * 0.56, lado };
+}
+const noBloco = (b, p) => { const r = lugarDoBloco(b); return Math.abs(p.x - r.x) < r.lado / 2 && Math.abs(p.y - r.y) < r.lado / 2; };
+
+function escolher(b) {
+  const agora = performance.now();
+  if (licao.fim || agora < licao.travaAte) return;
+  const r = lugarDoBloco(b);
+  licao.sobre = null;
+  if (b.letra !== licao.alvo) {
+    licao.erros++;
+    licao.travaAte = agora + 2500;
+    b.tremeAte = agora + 600;
+    nota(220, 0, 0.25, 'sine');
+    falar(`Essa é a letra ${NOME_DA_LETRA[b.letra]}. Procure a letra ${NOME_DA_LETRA[licao.alvo]}.`);
+    return;
+  }
+  licao.fim = agora + 4000;
+  explode(r.x, r.y, 140, U);
+  for (let i = 0; i < 3; i++) ondas.push({ x: r.x, y: r.y, r: -i * U * 0.1, cor: sorteia(CORES) });
+  musicaVitoria(false);
+  falar(`Muito bem! ${NOME_DA_LETRA[licao.alvo]}, de ${licao.palavra.toLowerCase()}!`);
+
+  // progresso: só conta como acerto quando foi de primeira
+  const limpo = licao.erros === 0;
+  dados.historico = [...dados.historico, limpo].slice(-10);
+  if (limpo && ++dados.acertos % 4 === 0) dados.liberadas = Math.min(ORDEM.length, dados.liberadas + 2);
+  if (dados.historico.length === 10 && dados.historico.filter(Boolean).length >= 9 &&
+      dados.liberadas >= 9 && dados.fase < FASES.length - 1) {
+    dados.fase++; dados.historico = [];
+    musicaVitoria(true);
+  }
+  salvar();
+}
+
+function atualizaLetras(agora) {
+  if (licao.fim) { if (agora > licao.fim) novaLetra(); return; }
+  // a mão (ou o mouse parado em cima) precisa ficar um instante no bloco
+  const pontos = cam.maos.flatMap(m => m.pontos);
+  let alvo = null;
+  if (agora >= licao.travaAte) alvo = licao.blocos.find(b => pontos.some(p => noBloco(b, p)) || noBloco(b, mouse)) || null;
+  if (alvo !== licao.sobre) { licao.sobre = alvo; licao.desde = agora; }
+  else if (alvo && agora - licao.desde > 900) escolher(alvo);
+}
+
+const FONTE_CURSIVA = '"Playwrite BR", "Segoe Script", cursive';
+document.fonts?.load(`100px "Playwrite BR"`).catch(() => {});
+
+function bloco(x, y, lado, cor, sombra) {
+  const p = lado / 10;
+  ctx.fillStyle = sombra; ctx.fillRect(x - lado / 2, y - lado / 2, lado, lado);
+  ctx.fillStyle = cor; ctx.fillRect(x - lado / 2 + p, y - lado / 2 + p, lado - p * 2, lado - p * 2);
+  ctx.fillStyle = 'rgba(255,255,255,.35)';
+  ctx.fillRect(x - lado / 2 + p, y - lado / 2 + p, lado - p * 2, p);
+  ctx.fillRect(x - lado / 2 + p * 2, y - lado / 2 + p * 2.5, p, p);
+}
+
+// cenário próprio feito de quadrados: nuvens, grama e terra
+function cenarioDeBlocos(s) {
+  const q = Math.max(24, Math.round(U * 0.07));
+  ctx.fillStyle = 'rgba(255,255,255,.9)';
+  for (let i = 0; i < 3; i++) {
+    const x = ((i * 0.37 * L + s * 12) % (L + q * 6)) - q * 4, y = A * (0.2 + i * 0.07);
+    ctx.fillRect(x, y, q * 3, q); ctx.fillRect(x + q * 0.5, y - q * 0.6, q * 1.6, q * 0.6);
+  }
+  for (let i = 0; i * q < L; i++) {
+    const topo = A - q * (2 + ((i * 7) % 5 < 2 ? 1 : 0));
+    for (let y = topo; y < A; y += q) {
+      ctx.fillStyle = (i + Math.round(y / q)) % 2 ? '#9c6b3f' : '#8a5c34';
+      ctx.fillRect(i * q, y, q + 1, q + 1);
+    }
+    ctx.fillStyle = i % 2 ? '#5fbf3f' : '#6fd34c';
+    ctx.fillRect(i * q, topo, q + 1, q * 0.35);
+  }
+}
+
+function desenhaLetras(agora, s) {
+  const fase = FASES[dados.fase] || FASES[0];
+  const escreve = letra => fase.escrita === 'maiuscula' ? letra : letra.toLowerCase();
+  const fonte = tam => fase.escrita === 'cursiva' ? `400 ${tam}px ${FONTE_CURSIVA}` : `900 ${tam}px "Segoe UI", sans-serif`;
+
+  if (licao.fim) {
+    emoji(licao.icone, L / 2, A * 0.4, U * 0.34, Math.sin(s * 6) * 0.1);
+    texto(licao.palavra, A * 0.68, U * 0.12, '#3b5bdb');
+    texto(`${licao.alvo}  ${licao.alvo.toLowerCase()}`, A * 0.82, U * 0.11, '#ff3d6e');
+    return;
+  }
+
+  texto(fase.mostra ? `Pegue a letra ${licao.alvo}` : 'Qual é a letra?', A * 0.14, U * 0.09, '#3b5bdb');
+  emoji(licao.icone, L / 2, A * 0.29, U * 0.14);
+
+  for (const b of licao.blocos) {
+    const r = lugarDoBloco(b);
+    const treme = agora < b.tremeAte ? Math.sin(s * 60) * r.lado * 0.06 : 0;
+    const flutua = Math.sin(s * 2 + b.i) * r.lado * 0.04;
+    if (licao.erros >= 2 && b.letra === licao.alvo) halo(r.x, r.y, r.lado * (1 + Math.sin(s * 8) * 0.12));
+    const cores = [['#4dabf7', '#1864ab'], ['#ffd43b', '#b08900'], ['#ff8787', '#a61e4d']][b.i];
+    bloco(r.x + treme, r.y + flutua, r.lado, cores[0], cores[1]);
+    ctx.font = fonte(r.lado * 0.58); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#212529'; ctx.fillText(escreve(b.letra), r.x + treme, r.y + flutua + r.lado * 0.04);
+    if (licao.sobre === b) {
+      ctx.beginPath();
+      ctx.arc(r.x, r.y, r.lado * 0.66, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.min(1, (agora - licao.desde) / 900));
+      ctx.lineWidth = U * 0.022; ctx.strokeStyle = '#2b8a3e'; ctx.stroke();
+    }
+  }
+}
+
+// ===== Menu, botão de voltar e tela dos pais =====
+function cartoes() {
+  const w = Math.min(L * 0.28, U * 0.46), h = w * 1.05, y = A * 0.56 - h / 2;
+  return [
+    { x: L * 0.18 - w / 2, y, w, h, icone: '🔤', titulo: 'Letras', quem: dados.nomeElaA, cor: '#4dabf7', sombra: '#1864ab', abrir: comecarLetras },
+    { x: L * 0.5 - w / 2, y, w, h, icone: '🐶', titulo: 'Bichinho', quem: dados.nomeEle, cor: '#ffd43b', sombra: '#b08900', abrir: novoBicho },
+    { x: L * 0.82 - w / 2, y, w, h, icone: '🍎', titulo: 'Chuva', quem: dados.nomeEle, cor: '#ff8787', sombra: '#a61e4d', abrir: comecarChuva }
+  ];
+}
+const botaoPais = () => ({ x: L - L * 0.02 - U * 0.26, y: A * 0.02, w: U * 0.26, h: U * 0.09 });
+const botaoVoltar = () => ({ x: L - L * 0.015 - U * 0.09, y: A * 0.015, w: U * 0.09, h: U * 0.09 });
+let segurando = 0;   // segurar o botão de voltar, para a criança não sair sem querer
+
+function voltarAoMenu() {
+  estado = 'inicio'; segurando = 0; licao.fim = 0;
+  if (window.speechSynthesis) speechSynthesis.cancel();
+}
+
+const painel = document.getElementById('pais');
+const campo = id => document.getElementById(id);
+function abrirPais() {
+  document.exitPointerLock?.();
+  campo('nomeElaA').value = dados.nomeElaA;
+  campo('nomeEle').value = dados.nomeEle;
+  campo('familia').value = dados.familia;
+  campo('fase').innerHTML = FASES.map((f, i) => `<option value="${i}">${f.nome}</option>`).join('');
+  campo('fase').value = dados.fase;
+  painel.style.display = 'block';
+}
+campo('salvarPais').addEventListener('click', () => {
+  const fase = Number(campo('fase').value);
+  if (fase !== dados.fase) dados.historico = [];
+  Object.assign(dados, { nomeElaA: campo('nomeElaA').value.trim(), nomeEle: campo('nomeEle').value.trim(),
+                         familia: campo('familia').value.trim(), fase });
+  salvar(); painel.style.display = 'none';
+});
+campo('zerar').addEventListener('click', () => {
+  Object.assign(dados, { fase: 0, liberadas: 5, acertos: 0, historico: [] });
+  campo('fase').value = 0; salvar();
+});
+
 // ===== Controles =====
 // com o mouse preso no jogo, o cursor anda pelo deslocamento
 const preso = () => document.pointerLockElement === tela;
@@ -396,10 +639,14 @@ window.addEventListener('pointermove', e => {
     nota(escala[Math.max(0, Math.min(escala.length - 1, i))], 0, 0.18, 'sine', 0.07);
   }
 });
+window.addEventListener('pointerup', () => { segurando = 0; });
 window.addEventListener('pointerdown', e => {
+  if (painel.contains(e.target)) return;
   e.preventDefault();
   if (e.button !== 0 && e.button !== 2) return;   // só botão esquerdo e direito
   if (!preso()) { mouse.x = e.clientX; mouse.y = e.clientY; }
+  if (painel.style.display === 'block') return;
+  if (estado === 'inicio' && dentroDe(botaoPais())) { abrirPais(); return; }
   if (estado === 'inicio' && !cam.ligada) {
     const b = botaoCamera();
     // não prende o mouse: o adulto precisa dele para permitir a câmera
@@ -412,7 +659,9 @@ window.addEventListener('pointerdown', e => {
   if (!document.fullscreenElement) document.documentElement.requestFullscreen?.()
     .then(() => navigator.keyboard?.lock?.()).catch(() => {});
 
-  if (estado === 'inicio') { if (dentroDe(botaoChuva())) comecarChuva(); else novoBicho(); return; }
+  if (estado === 'inicio') { cartoes().find(dentroDe)?.abrir(); return; }
+  if (dentroDe(botaoVoltar())) { segurando = performance.now(); return; }
+  if (estado === 'letras') { const b = licao.blocos.find(b => noBloco(b, mouse)); if (b) escolher(b); return; }
   // todo clique dá uma resposta
   explode(mouse.x, mouse.y, 14, U * 0.35);
   if (estado === 'caca' && sobreOBicho(0.8)) pegou();
@@ -425,7 +674,7 @@ window.addEventListener('pointerdown', e => {
   window.addEventListener(tipo, e => { if (e.button !== 0 && e.button !== 2) e.preventDefault(); }));
 // teclado: ignora teclas e atalhos que o navegador deixa a página segurar
 ['keydown', 'keyup'].forEach(tipo =>
-  window.addEventListener(tipo, e => e.preventDefault()));
+  window.addEventListener(tipo, e => { if (!painel.contains(e.target)) e.preventDefault(); }));
 
 // ===== Movimento =====
 function atualiza(dt, agora) {
@@ -478,6 +727,8 @@ function atualiza(dt, agora) {
   }
 
   if (estado === 'chuva') atualizaChuva(dt, agora);
+  if (estado === 'letras') atualizaLetras(agora);
+  if (segurando && agora - segurando > 1500) voltarAoMenu();
 
   for (const p of particulas) {
     p.x += p.vx * dt; p.y += p.vy * dt;
@@ -535,6 +786,8 @@ function desenha(agora) {
     // a criança se vê como num espelho
     desenhaCamera(ctx, L, A);
     ctx.fillStyle = 'rgba(180,225,255,.25)'; ctx.fillRect(0, 0, L, A);
+  } else if (estado === 'inicio' || estado === 'letras') {
+    cenarioDeBlocos(s);
   } else {
     // grama
     ctx.fillStyle = '#7ed957';
@@ -550,11 +803,24 @@ function desenha(agora) {
   }
 
   if (estado === 'inicio') {
-    const pulso = 1 + Math.sin(s * 4) * 0.06;
-    texto('Pega o Bichinho!', A * 0.22, U * 0.12, '#ff3d6e');
-    halo(L / 2, A * 0.55, U * 0.25);
-    emoji('🐶', L / 2, A * 0.55, U * 0.24, Math.sin(s * 3) * 0.12, pulso);
-    texto('Clique para brincar', A * 0.86, U * 0.065, '#3b5bdb');
+    texto('Vamos brincar!', A * 0.21, U * 0.11, '#ff3d6e');
+    for (const c of cartoes()) {
+      const cx = c.x + c.w / 2, cy = c.y + c.h / 2, sobre = dentroDe(c) ? 1.06 : 1;
+      bloco(cx, cy, c.w * sobre, c.cor, c.sombra);
+      emoji(c.icone, cx, cy - c.w * 0.12, c.w * 0.4, Math.sin(s * 2) * 0.06);
+      ctx.fillStyle = '#212529'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.font = `900 ${c.w * 0.14}px "Segoe UI", sans-serif`;
+      ctx.fillText(c.titulo, cx, cy + c.w * 0.21, c.w * 0.85);
+      if (c.quem) {
+        ctx.font = `600 ${c.w * 0.09}px "Segoe UI", sans-serif`;
+        ctx.fillText(c.quem, cx, cy + c.w * 0.35, c.w * 0.85);
+      }
+    }
+    const p = botaoPais();
+    ctx.fillStyle = '#495057'; ctx.fillRect(p.x, p.y, p.w, p.h);
+    ctx.font = `700 ${p.h * 0.34}px "Segoe UI", sans-serif`;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#fff';
+    ctx.fillText('⚙ Pais', p.x + p.w / 2, p.y + p.h / 2);
 
     const b = botaoCamera();
     ctx.fillStyle = cam.ligada ? '#2b8a3e' : '#3b5bdb';
@@ -568,12 +834,16 @@ function desenha(agora) {
                  : '📷 Usar a câmera', b.x + b.w / 2, b.y + b.h / 2, b.w * 0.94);
   }
 
-  if (estado === 'inicio') {
-    const b = botaoChuva();
-    ctx.fillStyle = '#e8590c'; ctx.fillRect(b.x, b.y, b.w, b.h);
-    ctx.font = `700 ${b.h * 0.34}px "Segoe UI", sans-serif`;
-    ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#fff';
-    ctx.fillText('🍎 Brincar de chuva', b.x + b.w / 2, b.y + b.h / 2, b.w * 0.94);
+  if (estado === 'letras') desenhaLetras(agora, s);
+
+  if (estado !== 'inicio') {
+    const v = botaoVoltar(), cx = v.x + v.w / 2, cy = v.y + v.h / 2;
+    bloco(cx, cy, v.w, '#ced4da', '#495057');
+    emoji('🏠', cx, cy, v.w * 0.5);
+    if (segurando) {
+      ctx.beginPath(); ctx.arc(cx, cy, v.w * 0.62, 0, Math.PI * 2 * Math.min(1, (agora - segurando) / 1500));
+      ctx.lineWidth = U * 0.012; ctx.strokeStyle = '#e8590c'; ctx.stroke();
+    }
   }
 
   if (estado === 'chuva') {
