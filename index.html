@@ -17,7 +17,7 @@
   #pais input[type=checkbox] { display: inline-block; width: auto; margin: 0 8px 0 0; }
   #pais button { padding: 10px 14px; margin-right: 8px; font: 600 15px "Segoe UI", sans-serif; }
 </style>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Playwrite+BR&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Playwrite+BR&family=Press+Start+2P&display=swap">
 </head>
 <body>
 <canvas id="tela"></canvas>
@@ -27,7 +27,11 @@
   <label>Nome do menino (brincadeiras)<input id="nomeEle" maxlength="14" autocomplete="off"></label>
   <label>Outros nomes da família, separados por vírgula<input id="familia" maxlength="120" autocomplete="off"></label>
   <label>Fase das letras<select id="fase"></select></label>
-  <label>Nível dos Amigos<select id="nivelAmigos">
+  <label>Fase dos Amigos<select id="faseAmigos">
+    <option value="0">1 · Campinho</option><option value="1">2 · Pôr do sol</option><option value="2">3 · Neve</option>
+    <option value="3">4 · Deserto</option><option value="4">5 · Noite</option>
+  </select></label>
+  <label>Ajuda dos Amigos<select id="nivelAmigos">
     <option value="-1">Automático (sobe com o tempo)</option>
     <option value="0">1 · Os amigos vêm até ele</option>
     <option value="1">2 · Vêm quando ele clica ou mexe</option>
@@ -452,155 +456,136 @@ function musicaDeFundo(agora) {
   if (Math.random() < 0.65) nota(sorteia(ESCALA.slice(0, 6)) / 2, 0, 0.9, 'sine', 0.03);
 }
 
-// --- desenho dos bichinhos (feitos de formas, sem emoji) ---
+// --- desenho dos bichinhos em pixels (cada quadradinho é um bloco) ---
 function elipse(x, y, rx, ry, cor, rot = 0) {
   ctx.beginPath(); ctx.ellipse(x, y, Math.max(0.1, rx), Math.max(0.1, ry), rot, 0, Math.PI * 2);
   ctx.fillStyle = cor; ctx.fill();
 }
-function triangulo(p, cor, borda, R) {
-  ctx.beginPath(); ctx.moveTo(p[0], p[1]); ctx.lineTo(p[2], p[3]); ctx.lineTo(p[4], p[5]); ctx.closePath();
-  ctx.fillStyle = cor; ctx.fill();
-  if (borda) { ctx.lineWidth = R * 0.06; ctx.strokeStyle = borda; ctx.stroke(); }
+const PIXEL = '#2b2d42';
+function quadrado(x, y, k, cor) { ctx.fillStyle = cor; ctx.fillRect(Math.round(x), Math.round(y), Math.ceil(k), Math.ceil(k)); }
+
+// desenha uma figura de letras (cada letra é uma cor), com contorno escuro em volta
+function sprite(linhas, pal, x, y, k, espelho = false, contorno = PIXEL) {
+  const h = linhas.length, w = linhas[0].length;
+  const ch = (i, j) => (i < 0 || j < 0 || i >= w || j >= h) ? '.' : linhas[j][espelho ? w - 1 - i : i];
+  if (contorno) for (let j = -1; j <= h; j++) for (let i = -1; i <= w; i++) {
+    if (ch(i, j) === '.' && (ch(i - 1, j) !== '.' || ch(i + 1, j) !== '.' || ch(i, j - 1) !== '.' || ch(i, j + 1) !== '.'))
+      quadrado(x + i * k, y + j * k, k, contorno);
+  }
+  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
+    const c = ch(i, j);
+    if (c !== '.') quadrado(x + i * k, y + j * k, k, pal[c]);
+  }
 }
+const CORACAO_PX = ['.xx.xx.', 'xxxxxxx', 'xxxxxxx', '.xxxxx.', '..xxx..', '...x...'];
 function coracao(x, y, r, cor) {
-  ctx.beginPath(); ctx.moveTo(x, y + r * 0.9);
-  ctx.bezierCurveTo(x - r * 1.6, y - r * 0.2, x - r * 0.8, y - r * 1.3, x, y - r * 0.4);
-  ctx.bezierCurveTo(x + r * 0.8, y - r * 1.3, x + r * 1.6, y - r * 0.2, x, y + r * 0.9);
-  ctx.fillStyle = cor; ctx.fill();
+  const k = Math.max(2, Math.round(r * 2 / 7));
+  sprite(CORACAO_PX, { x: cor }, x - 3.5 * k, y - 3 * k, k, false, null);
 }
 
-// a: { t (tipo), squash, humor, dir, pisca, olhaX, olhaY, balanco, pe, braco, giro }
+// cada bichinho: 12 colunas por 11 linhas; os olhos e a boca são desenhados à parte
+const BICHOS_PX = {
+  gato: { olhos: [[2, 4], [8, 4]], boca: [5, 7],
+    pal: { o: '#ff9f43', O: '#ffb3c6', p: '#ff6b81', c: '#ff8fab', b: '#ffe3b8' },
+    f: ['..oo....oo..', '.oOOo..oOOo.', '.oooooooooo.', 'oooooooooooo', 'oooooooooooo', 'oooooooooooo',
+        'ooooopppoooo', 'ocooooooooco', '.ooobbbbooo.', '.oobbbbbboo.', '..oo....oo..'] },
+  porco: { olhos: [[2, 4], [8, 4]], boca: null,
+    pal: { m: '#ffb3c6', d: '#ff8fab', n: '#c2255c' },
+    f: ['.mm......mm.', '.mdm....mdm.', '.mmmmmmmmmm.', 'mmmmmmmmmmmm', 'mmmmmmmmmmmm', 'mmmmmmmmmmmm',
+        'mmmddddddmmm', 'mmmdnddndmmm', '.mmmmmmmmmm.', '.mmmmmmmmmm.', '..mm....mm..'] },
+  sapo: { olhos: [[2, 1], [8, 1]], boca: null,
+    pal: { g: '#69db7c', G: '#2f9e44', l: '#d3f9a6' },
+    f: ['..gg....gg..', '.gggg..gggg.', '.gggg..gggg.', 'gggggggggggg', 'gggggggggggg', 'gGGGGGGGGGGg',
+        'ggGggggggGgg', 'ggllllllllgg', '.gllllllllg.', '.gggllllggg.', '.gg......gg.'] },
+  cao: { olhos: [[3, 4], [7, 4]], boca: [5, 8],
+    pal: { r: '#c68a5b', R: '#8d5a35', b: '#f6e0c8', N: '#343a40' },
+    f: ['.RR......RR.', 'RRRrrrrrrRRR', 'RRrrrrrrrrRR', 'RRrrrrrrrrRR', '.rrrrrrrrrr.', '.rrrrrrrrrr.',
+        '.rrrbbbbrrr.', '.rrbbNNbbrr.', '..rrbbbbrr..', '..rrrrrrrr..', '..rr....rr..'] },
+  coelho: { olhos: [[3, 4], [7, 4]], boca: [5, 8],
+    pal: { w: '#fff0f6', p: '#ffb3c6', n: '#ff6b81' },
+    f: ['..ww....ww..', '..wp....pw..', '..wp....pw..', '..wwwwwwww..', '.wwwwwwwwww.', '.wwwwwwwwww.',
+        '.wwwwwwwwww.', '.wwwwnnwwww.', '..wwwwwwww..', '..wwwwwwww..', '..ww....ww..'] },
+  pinto: { olhos: [[3, 4], [7, 4]], boca: null,
+    pal: { y: '#ffe066', Y: '#fcc419', B: '#ff922b' },
+    f: ['....y..y....', '.....yy.....', '..yyyyyyyy..', '.yyyyyyyyyy.', '.yyyyyyyyyy.', 'yyyyyyyyyyyy',
+        'yyyyyBByyyyy', 'YyyyyBByyyyY', '.yyyyyyyyyy.', '..yyyyyyyy..', '..BB....BB..'] },
+  urso: { olhos: [[3, 4], [7, 4]], boca: [5, 8],
+    pal: { u: '#b98259', U: '#ecd3ba', b: '#ecd3ba', N: '#343a40' },
+    f: ['.uu......uu.', '.uUu....uUu.', '.uuuuuuuuuu.', 'uuuuuuuuuuuu', 'uuuuuuuuuuuu', 'uuuuuuuuuuuu',
+        'uuuubbbbuuuu', 'uuubbNNbbuuu', '.uuubbbbuuu.', '.uuuuuuuuuu.', '..uu....uu..'] },
+  panda: { olhos: [[2, 4], [8, 4]], boca: [5, 7],
+    pal: { w: '#f8f9fa', k: '#343a40' },
+    f: ['.kk......kk.', '.kkk....kkk.', '.wwwwwwwwww.', 'wwwwwwwwwwww', 'wkkkwwwwkkkw', 'wkkkwwwwkkkw',
+        'wwwwwkkwwwww', 'wwwwwwwwwwww', '.wwwwwwwwww.', '.kkwwwwwwkk.', '..kk....kk..'] }
+};
+
+function textoPixel(t, x, y, tam, cor, alinha = 'center', borda = PIXEL) {
+  ctx.font = `${tam}px "Press Start 2P", "Courier New", monospace`;
+  ctx.textAlign = alinha; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
+  if (borda) { ctx.lineWidth = Math.max(2, tam * 0.25); ctx.strokeStyle = borda; ctx.strokeText(t, x, y); }
+  ctx.fillStyle = cor; ctx.fillText(t, x, y);
+}
+
+// a: { t (tipo), dir, humor, pisca, olhaX }
 function desenhaAmigo(a, cx, cy, R) {
-  const t = a.t, id = t.id, feliz = a.humor === 'feliz', lado = [-1, 1];
-  const rx = R / a.squash, ry = R * a.squash, esc = escurece(t.cor, 0.3);
-  const corPe = id === 'panda' ? '#343a40' : esc;
-  ctx.save(); ctx.translate(cx, cy); ctx.rotate(a.giro);
-  ctx.lineJoin = 'round'; ctx.lineCap = 'round';
-
-  // atrás do corpo: orelhas, rabo e asas
-  if (id === 'gato') {
-    ctx.beginPath(); ctx.moveTo(-a.dir * rx * 0.7, ry * 0.5);
-    ctx.quadraticCurveTo(-a.dir * R * 1.7, ry * 0.3, -a.dir * R * (1.3 + 0.2 * a.balanco), -ry * 0.7);
-    ctx.lineWidth = R * 0.3; ctx.strokeStyle = esc; ctx.stroke();
-    ctx.lineWidth = R * 0.2; ctx.strokeStyle = t.cor; ctx.stroke();
-    for (const s of lado) {
-      triangulo([s * rx * 0.78, -ry * 0.35, s * rx * 0.62, -ry * 1.3, s * rx * 0.12, -ry * 0.92], t.cor, esc, R);
-      triangulo([s * rx * 0.66, -ry * 0.55, s * rx * 0.6, -ry * 1.05, s * rx * 0.3, -ry * 0.85], '#ffb3c6', null, R);
-    }
-  } else if (id === 'cao') {
-    for (const s of lado) elipse(s * rx * 0.85, -ry * 0.2 + (feliz ? -R * 0.1 : 0), R * 0.3, R * 0.55, esc, s * 0.35);
-  } else if (id === 'coelho') {
-    elipse(-rx * 0.4 * 0.95, -ry * 1.35, R * 0.2, R * 0.7, t.cor, -0.12 + (feliz ? -0.2 : 0));
-    elipse(rx * 0.4 * 0.95, -ry * 1.35, R * 0.2, R * 0.7, t.cor, 0.12 + (feliz ? 0.2 : 0));
-    elipse(-rx * 0.38, -ry * 1.35, R * 0.1, R * 0.5, '#ffb3c6', -0.12);
-    elipse(rx * 0.38, -ry * 1.35, R * 0.1, R * 0.5, '#ffb3c6', 0.12);
-    elipse(-a.dir * rx * 0.95, ry * 0.55, R * 0.2, R * 0.2, '#fff');
-  } else if (id === 'pinto') {
-    for (let i = -1; i <= 1; i++) elipse(i * R * 0.14, -ry * 1.02, R * 0.08, R * 0.22, '#ffd43b', i * 0.4);
-    for (const s of lado) elipse(s * rx * 0.97, ry * 0.15, R * 0.2, R * 0.32, '#ffd43b', s * (0.4 + (feliz ? 0.5 + 0.5 * a.balanco : 0)));
-  } else if (id === 'porco') {
-    for (const s of lado) elipse(s * rx * 0.62, -ry * 0.86, R * 0.3, R * 0.22, '#ff8fab', s * 0.7);
-  } else if (id === 'urso' || id === 'panda') {
-    const corOrelha = id === 'panda' ? '#343a40' : t.cor;
-    for (const s of lado) {
-      elipse(s * rx * 0.68, -ry * 0.78, R * 0.3, R * 0.3, corOrelha);
-      if (id === 'urso') elipse(s * rx * 0.68, -ry * 0.78, R * 0.16, R * 0.16, t.claro);
-    }
+  const spr = BICHOS_PX[a.t.id], k = Math.max(3, Math.round(R * 2 / 12));
+  const x = Math.round(cx - 6 * k), y = Math.round(cy - 5.5 * k), espelho = a.dir < 0, feliz = a.humor === 'feliz';
+  sprite(spr.f, spr.pal, x, y, k, espelho);
+  for (const [c, r] of spr.olhos) {
+    const ox = x + (espelho ? 10 - c : c) * k, oy = y + r * k;
+    if (feliz || a.pisca < 0.5) { ctx.fillStyle = PIXEL; ctx.fillRect(ox, Math.round(oy + k * 0.5), 2 * k, k); continue; }
+    ctx.fillStyle = '#fff'; ctx.fillRect(ox, oy, 2 * k, 2 * k);
+    ctx.fillStyle = PIXEL; ctx.fillRect(ox + (a.olhaX > 0.15 ? k : 0), oy, k, 2 * k);
   }
-
-  // corpo
-  ctx.beginPath(); ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
-  const g = ctx.createRadialGradient(-rx * 0.3, -ry * 0.45, R * 0.1, 0, 0, R * 1.2);
-  g.addColorStop(0, clareia(t.cor, 0.5)); g.addColorStop(1, t.cor);
-  ctx.fillStyle = g; ctx.fill(); ctx.lineWidth = R * 0.06; ctx.strokeStyle = esc; ctx.stroke();
-  if (id !== 'panda') elipse(0, ry * 0.38, rx * 0.6, ry * 0.5, t.claro);
-
-  // pés e braços
-  for (const s of lado) {
-    elipse(s * rx * 0.45, ry * 0.92 + s * a.pe * R * 0.06, R * 0.24, R * 0.13, corPe);
-    elipse(s * rx * 0.98, ry * 0.25, R * 0.12, R * 0.22, corPe, s * a.braco);
+  if (feliz && spr.boca) {
+    const [c, r] = spr.boca;
+    ctx.fillStyle = '#8c1d2b'; ctx.fillRect(x + (espelho ? 10 - c : c) * k, y + r * k, 2 * k, k);
   }
-
-  // rosto
-  const sapo = id === 'sapo';
-  const ex = (sapo ? 0.46 : 0.34) * rx, ey = (sapo ? -0.78 : -0.12) * ry, er = (sapo ? 0.26 : 0.19) * R;
-  if (id === 'panda') for (const s of lado) elipse(s * 0.34 * rx, -0.1 * ry, R * 0.27, R * 0.34, '#343a40', s * 0.45);
-  if (sapo) for (const s of lado) {
-    ctx.beginPath(); ctx.arc(s * ex, ey, er * 1.3, 0, Math.PI * 2); ctx.fillStyle = t.cor; ctx.fill();
-    ctx.lineWidth = R * 0.06; ctx.strokeStyle = esc; ctx.stroke();
-  }
-  for (const s of lado) {
-    if (feliz) {
-      ctx.beginPath(); ctx.arc(s * ex, ey + er * 0.3, er * 0.8, Math.PI * 1.1, Math.PI * 1.9);
-      ctx.lineWidth = R * 0.08; ctx.strokeStyle = '#343a40'; ctx.stroke();
-      continue;
-    }
-    elipse(s * ex, ey, er, er * 1.12 * Math.max(0.08, a.pisca), '#fff');
-    if (a.pisca > 0.3) {
-      const px = s * ex + a.olhaX * er * 0.35, py = ey + a.olhaY * er * 0.35;
-      elipse(px, py, er * 0.62, er * 0.7, '#212529');
-      elipse(px - er * 0.2, py - er * 0.25, er * 0.2, er * 0.2, '#fff');
-    }
-  }
-  if (!sapo) for (const s of lado) elipse(s * 0.64 * rx, 0.22 * ry, R * 0.15, R * 0.09, 'rgba(255,92,128,.4)');
-
-  const boca = (y, larg) => {
-    ctx.lineWidth = R * 0.06; ctx.strokeStyle = '#343a40';
-    if (feliz) {
-      ctx.beginPath(); ctx.arc(0, y - R * 0.02, larg, 0, Math.PI); ctx.closePath();
-      ctx.fillStyle = '#8c1d2b'; ctx.fill();
-      elipse(0, y + larg * 0.55, larg * 0.5, larg * 0.3, '#ff6b81');
-    } else {
-      ctx.beginPath(); ctx.arc(0, y - larg * 0.3, larg, 0.2 * Math.PI, 0.8 * Math.PI); ctx.stroke();
-    }
-  };
-  if (id === 'gato') {
-    triangulo([-R * 0.08, ry * 0.05, R * 0.08, ry * 0.05, 0, ry * 0.15], '#ff8fab', null, R);
-    boca(ry * 0.26, R * 0.13);
-    ctx.lineWidth = R * 0.03; ctx.strokeStyle = '#868e96';
-    for (const s of lado) for (let i = 0; i < 3; i++) {
-      ctx.beginPath(); ctx.moveTo(s * rx * 0.5, ry * 0.2 + i * R * 0.07);
-      ctx.lineTo(s * (rx * 0.5 + R * 0.5), ry * 0.15 + (i - 1) * R * 0.12); ctx.stroke();
-    }
-  } else if (id === 'cao') {
-    elipse(0, ry * 0.08, R * 0.12, R * 0.08, '#343a40'); boca(ry * 0.28, R * 0.14);
-  } else if (id === 'coelho') {
-    elipse(0, ry * 0.1, R * 0.07, R * 0.05, '#ff8fab'); boca(ry * 0.27, R * 0.11);
-  } else if (sapo) {
-    boca(ry * 0.12, R * 0.5);
-  } else if (id === 'pinto') {
-    triangulo([-R * 0.14, ry * 0.05, R * 0.14, ry * 0.05, 0, ry * 0.3], '#ff922b', null, R);
-  } else if (id === 'porco') {
-    elipse(0, ry * 0.2, R * 0.3, R * 0.21, '#ff8fab');
-    for (const s of lado) elipse(s * R * 0.1, ry * 0.2, R * 0.045, R * 0.07, '#c2255c');
-    boca(ry * 0.45, R * 0.1);
-  } else {
-    elipse(0, ry * 0.22, R * 0.32, R * 0.24, t.claro);
-    elipse(0, ry * 0.1, R * 0.1, R * 0.07, '#343a40'); boca(ry * 0.3, R * 0.1);
-  }
-  ctx.restore();
 }
 
 // --- estado do jogo ---
 const amigos = [], avisos = [];
-const jogo = { combo: 0, comboEm: -1e9, iniciou: 0, arcoAte: 0, fogosAte: 0, proxFogo: 0, teclaEm: 0 };
+const jogo = { combo: 0, comboEm: -1e9, iniciou: 0, arcoAte: 0, fogosAte: 0, proxFogo: 0, teclaEm: 0,
+               tela: 'mapa', fase: 0, pegosFase: 0, mapaDesde: 0, mapaAte: 0, fimAte: 0, feitasMapa: 0, recemFeita: -1, zerou: false };
 const FESTA_PALAVRAS = ['UAU!', 'OBA!', 'ISSO!', 'LEGAL!', 'EBA!', 'BRAVO!'];
 // 0: eles vêm até ele · 1: vêm quando ele clica ou mexe · 2: ele precisa tocar neles
 const amigosNivel = () => dados.nivelAmigos >= 0 ? dados.nivelAmigos : dados.pegos < 6 ? 0 : dados.pegos < 16 ? 1 : 2;
 
 function comecarAmigos() {
   estado = 'amigos'; amigos.length = 0; avisos.length = 0;
-  Object.assign(jogo, { combo: 0, iniciou: performance.now(), arcoAte: 0, fogosAte: 0 });
+  Object.assign(jogo, { combo: 0, iniciou: performance.now(), arcoAte: 0, fogosAte: 0, zerou: false, recemFeita: -1 });
+  abrirMapa(performance.now());
   deslizar(300, 900, 0.4, 'sine', 0.1);
 }
 
+// o mapa mostra o objetivo antes de cada fase; qualquer toque começa
+function abrirMapa(agora) {
+  const N = FASES_AMIGOS.length;
+  jogo.tela = 'mapa'; jogo.mapaDesde = agora; jogo.mapaAte = agora + (jogo.zerou ? 7000 : 4500);
+  jogo.feitasMapa = jogo.zerou ? N : dados.faseAmigos % N;
+}
+function iniciarFase(agora) {
+  Object.assign(jogo, { tela: 'jogo', fase: dados.faseAmigos % FASES_AMIGOS.length, pegosFase: 0, zerou: false, recemFeita: -1, iniciou: agora });
+  deslizar(400, 1200, 0.3, 'triangle', 0.1);
+}
+function completarFase(agora) {
+  const N = FASES_AMIGOS.length;
+  jogo.tela = 'fim'; jogo.fimAte = agora + 3400; jogo.recemFeita = jogo.fase; jogo.fogosAte = agora + 3400;
+  dados.faseAmigos = jogo.fase + 1;
+  if (dados.faseAmigos >= N) { jogo.zerou = true; dados.faseAmigos = 0; dados.zeradas = (dados.zeradas || 0) + 1; }
+  salvar();
+  for (const o of amigos) { o.estado = 'festa'; o.festaAte = agora + 3400; }
+  festaSom(6);
+  [523, 659, 784, 1047, 1319, 1568].forEach((f, i) => nota(f, 0.5 + i * 0.12, 0.5, 'triangle', 0.14));
+}
+
 function escolheDestino(a, agora) {
-  a.tx = entre(0.1, 0.9) * L; a.ty = entre(0.3, 0.82) * A; a.trocaEm = agora + entre(2500, 5000);
+  a.tx = entre(0.1, 0.9) * L; a.ty = entre(0.34, 0.7) * A; a.trocaEm = agora + entre(2500, 5000);
 }
 function novoAmigo(agora) {
   const livres = AMIGOS.filter(t => !amigos.some(o => o.t === t));
   const lado = Math.random() < 0.5 ? -1 : 1, r = U * 0.14;
-  const a = { t: sorteia(livres), x: lado < 0 ? -r : L + r, y: entre(0.3, 0.8) * A, vx: -lado * U * 0.1, vy: 0,
+  const a = { t: sorteia(livres), x: lado < 0 ? -r : L + r, y: entre(0.34, 0.7) * A, vx: -lado * U * 0.1, vy: 0,
     dir: -lado, estado: 'passeia', fase: entre(0, 6), r, tx: 0, ty: 0, trocaEm: 0, pausaAte: 0, entrou: false,
     olhaX: 0, olhaY: 0, proxPisca: agora + entre(800, 3000), piscaAte: 0, festaAte: 0, andando: true,
     squash: 1, giro: 0, balanco: 0, pe: 0, braco: 0.4, humor: 'normal', pisca: 1, alvoFixo: null, desdeVem: 0, ateCurioso: 0 };
@@ -615,12 +600,12 @@ function trocarAmigo(a) {
 }
 
 function amigoPegou(a, agora) {
-  if (a.estado === 'festa') return;
+  if (a.estado === 'festa' || jogo.tela !== 'jogo') return;
   a.estado = 'festa'; a.alvoFixo = null;
   jogo.combo = agora - jogo.comboEm < 6000 ? Math.min(6, jogo.combo + 1) : 1;
   jogo.comboEm = agora; jogo.iniciou = agora;
   a.festaAte = agora + 2200 + jogo.combo * 250;
-  dados.pegos++; salvar();
+  dados.pegos++; jogo.pegosFase++; salvar();
   explode(a.x, a.y, 70 + jogo.combo * 25, U * (0.8 + jogo.combo * 0.08), 14 + jogo.combo * 4);
   for (let i = 0; i < 3; i++) ondas.push({ x: a.x, y: a.y, r: -i * U * 0.09, cor: sorteia(CORES) });
   avisos.push({ txt: sorteia(FESTA_PALAVRAS), x: a.x, y: a.y - a.r * 1.3, desde: agora, cor: sorteia(CORES) });
@@ -630,6 +615,7 @@ function amigoPegou(a, agora) {
     jogo.fogosAte = agora + 3000;
     for (const o of amigos) if (o.estado !== 'festa') { o.estado = 'festa'; o.festaAte = agora + 2500; }
   }
+  if (jogo.pegosFase >= FASES_AMIGOS[jogo.fase].meta) completarFase(agora);
 }
 
 function chamarMaisPerto(p, agora, fixo) {
@@ -651,6 +637,8 @@ function cliqueAmigos(x, y, agora, mudarRumo = true) {
   explode(x, y, 22, U * 0.45, 3);
   const toque = sorteia(ESCALA.slice(0, 7));
   nota(toque, 0, 0.25, 'sine', 0.12); nota(toque * 1.5, 0.05, 0.2, 'triangle', 0.06);
+  if (jogo.tela === 'mapa') { if (agora - jogo.mapaDesde > 800) iniciarFase(agora); return; }
+  if (jogo.tela === 'fim') return;
   const sobre = amigos.find(a => a.estado !== 'festa' && Math.hypot(a.x - x, a.y - y) < a.r * 1.15);
   if (sobre) { amigoPegou(sobre, agora); return; }
   const nivel = amigosNivel();
@@ -717,20 +705,22 @@ function atualizaAmigo(a, dt, agora, ps, ref, nivel) {
   a.x += a.vx * dt; a.y += a.vy * dt;
   if (!a.entrou && a.x > a.r && a.x < L - a.r) a.entrou = true;
   if (a.entrou) a.x = limita(a.x, a.r * 0.6, L - a.r * 0.6);
-  a.y = limita(a.y, A * 0.14 + a.r * 0.5, A - a.r * 0.7);
+  a.y = limita(a.y, A * 0.31 + a.r * 0.5, A * 0.76);
   if (Math.abs(a.vx) > U * 0.01) a.dir = a.vx > 0 ? 1 : -1;
 }
 
 function atualizaAmigos(dt, agora) {
   const nivel = amigosNivel();
   while (amigos.length < (nivel === 0 ? 3 : 4)) amigos.push(novoAmigo(agora));
+  if (jogo.tela === 'mapa' && agora > jogo.mapaAte) iniciarFase(agora);
+  if (jogo.tela === 'fim' && agora > jogo.fimAte) abrirMapa(agora);
   const ps = [];
   if (agora - mouse.mexeuEm < 900 || agora - mouse.cliqueEm < 1500) ps.push({ x: mouse.x, y: mouse.y });
   for (const m of cam.maos) ps.push({ x: m.x, y: m.y });
   const ref = ps[0] || { x: mouse.x, y: mouse.y };
   const parado = agora - Math.max(mouse.mexeuEm, mouse.cliqueEm, cam.mexeuEm, jogo.iniciou);
   // parado há um tempo: um amigo vem até ele, sem precisar de nada
-  if (parado > [1800, 4000, Infinity][nivel] && !amigos.some(a => a.estado === 'vem')) chamarMaisPerto(ref, agora, null);
+  if (jogo.tela === 'jogo' && parado > [1800, 4000, Infinity][nivel] && !amigos.some(a => a.estado === 'vem')) chamarMaisPerto(ref, agora, null);
   for (const a of amigos) atualizaAmigo(a, dt, agora, ps, ref, nivel);
   if (agora < jogo.fogosAte && agora > jogo.proxFogo) {
     jogo.proxFogo = agora + 350;
@@ -740,107 +730,155 @@ function atualizaAmigos(dt, agora) {
   musicaDeFundo(agora);
 }
 
-// --- cenário vivo ---
-const FLORES = Array.from({ length: 26 }, () => ({ u: Math.random(), cor: sorteia(['#ff6b6b', '#ffd43b', '#f783ac', '#ffffff', '#b197fc']), h: entre(0.5, 1), ph: entre(0, 6) }));
-const morro = (x, base, amp, freq, fase) => base + Math.sin(x / L * freq + fase) * amp;
+// --- fases, cenário de blocos e painéis ---
+const FASES_AMIGOS = [
+  { meta: 5,  bioma: 0, nome: 'CAMPINHO' },
+  { meta: 6,  bioma: 1, nome: 'POR DO SOL' },
+  { meta: 7,  bioma: 2, nome: 'NEVE' },
+  { meta: 8,  bioma: 3, nome: 'DESERTO' },
+  { meta: 10, bioma: 4, nome: 'NOITE' }
+];
+const faseAtual = () => FASES_AMIGOS[dados.faseAmigos % FASES_AMIGOS.length];
 
-function cenarioVivo(agora, s) {
-  // sol sorridente
-  const sx = L * 0.1, sy = A * 0.17, sr = U * 0.085;
-  ctx.save(); ctx.translate(sx, sy); ctx.rotate(s * 0.15);
-  ctx.strokeStyle = '#ffd43b'; ctx.lineWidth = sr * 0.18; ctx.lineCap = 'round';
-  for (let i = 0; i < 12; i++) {
-    const an = i * Math.PI / 6;
-    ctx.beginPath(); ctx.moveTo(Math.cos(an) * sr * 1.3, Math.sin(an) * sr * 1.3);
-    ctx.lineTo(Math.cos(an) * sr * 1.7, Math.sin(an) * sr * 1.7); ctx.stroke();
+const BIOMAS = [
+  { ceu: '#7ec8ff', topo: '#5fbf3f', brilho: '#7bd957', a: '#9c6b3f', b: '#8a5c34', astro: 'sol', nuvem: true, deco: 'flor' },
+  { ceu: '#ffb482', topo: '#5fbf3f', brilho: '#7bd957', a: '#9c6b3f', b: '#8a5c34', astro: 'sol-baixo', nuvem: true, deco: 'flor' },
+  { ceu: '#cfe8ff', topo: '#f8f9fa', brilho: '#ffffff', a: '#dbe4ee', b: '#c5d3e3', astro: 'sol-claro', nuvem: true, deco: 'neve' },
+  { ceu: '#ffe3a3', topo: '#f0c674', brilho: '#f7d98c', a: '#e0b35c', b: '#d4a24a', astro: 'sol', nuvem: false, deco: 'cacto' },
+  { ceu: '#1b1f4b', topo: '#4c4c9a', brilho: '#6666b8', a: '#3b3b7a', b: '#2f2f66', astro: 'lua', nuvem: false, deco: 'estrelas' }
+];
+const ALTURAS = [2, 2, 3, 3, 4, 3, 2, 2, 2, 3, 3, 2, 2, 3, 4, 4, 3, 2, 2, 2];
+const NUVENS = [[0.1, 0.34, 1], [0.45, 0.42, 0.8], [0.72, 0.3, 1.1]];
+
+function cenarioPixel(agora, s, n) {
+  const b = BIOMAS[n % BIOMAS.length], q = Math.max(24, Math.round(A * 0.09));
+  ctx.fillStyle = b.ceu; ctx.fillRect(0, 0, L, A);
+  if (b.deco === 'estrelas') for (let i = 0; i < 46; i++) {
+    if (Math.floor(s * 1.5 + i * 7) % 4) quadrado((i * 97 % 101) / 101 * L, (i * 53 % 61) / 100 * A, q * (i % 3 ? 0.1 : 0.16), '#fff');
   }
-  ctx.restore();
-  elipse(sx, sy, sr, sr, '#ffd43b');
-  elipse(sx - sr * 0.33, sy - sr * 0.1, sr * 0.1, sr * 0.14, '#343a40');
-  elipse(sx + sr * 0.33, sy - sr * 0.1, sr * 0.1, sr * 0.14, '#343a40');
-  ctx.beginPath(); ctx.arc(sx, sy + sr * 0.1, sr * 0.45, 0.15 * Math.PI, 0.85 * Math.PI);
-  ctx.lineWidth = sr * 0.08; ctx.strokeStyle = '#c92a2a'; ctx.stroke();
-
-  // arco-íris: aparece forte quando ele pega vários seguidos
-  const cores = ['#ff6b6b', '#ffa94d', '#ffe066', '#69db7c', '#4dabf7', '#9775fa'];
-  ctx.globalAlpha = agora < jogo.arcoAte ? 0.9 : 0.22;
-  cores.forEach((c, i) => {
-    ctx.beginPath(); ctx.arc(L / 2, A * 1.02, A * (0.78 + i * 0.045), Math.PI, 0);
-    ctx.lineWidth = A * 0.046; ctx.strokeStyle = c; ctx.stroke();
-  });
-  ctx.globalAlpha = 1;
-
-  // nuvens passeando
-  ctx.fillStyle = 'rgba(255,255,255,.92)';
-  for (let i = 0; i < 3; i++) {
-    const w = U * (0.3 + i * 0.05), x = ((s * U * (0.012 + i * 0.006) + i * L * 0.4) % (L + w * 2)) - w, y = A * (0.1 + i * 0.1);
-    for (const [ox, oy, rr] of [[0, 0, 0.12], [0.14, -0.05, 0.15], [0.3, 0, 0.12], [0.15, 0.03, 0.14]]) {
-      ctx.beginPath(); ctx.arc(x + ox * w, y + oy * w, rr * w, 0, Math.PI * 2); ctx.fill();
+  // sol ou lua, feitos de quadrados
+  const ax = L * 0.9, ay = A * (b.astro === 'sol-baixo' ? 0.46 : 0.34), as = q * 0.8;
+  const corAstro = b.astro === 'lua' ? '#f1f3f5' : b.astro === 'sol-baixo' ? '#ff922b' : b.astro === 'sol-claro' ? '#fff3bf' : '#ffd43b';
+  quadrado(ax - as, ay - as, as * 2, corAstro);
+  if (b.astro === 'lua') {
+    quadrado(ax - as * 0.5, ay - as * 0.5, as * 0.35, '#ced4da'); quadrado(ax + as * 0.2, ay + as * 0.2, as * 0.4, '#ced4da');
+  } else for (let i = 0; i < 8; i++) {
+    const an = i * Math.PI / 4 + s * 0.4;
+    quadrado(ax + Math.cos(an) * as * 1.7 - as * 0.12, ay + Math.sin(an) * as * 1.7 - as * 0.12, as * 0.24, corAstro);
+  }
+  if (b.nuvem) {
+    ctx.fillStyle = '#fff';
+    for (const [nx, ny, sz] of NUVENS) {
+      const w = q * 2.6 * sz, x = ((nx * L + s * q * 0.35) % (L + q * 4)) - q * 2, y = ny * A * 0.6;
+      ctx.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(q * 0.5));
+      ctx.fillRect(Math.round(x + w * 0.2), Math.round(y - q * 0.5), Math.round(w * 0.6), Math.round(q * 0.5));
+      ctx.fillRect(Math.round(x + w * 0.1), Math.round(y + q * 0.5), Math.round(w * 0.8), Math.round(q * 0.25));
     }
   }
-
-  // bolhas subindo
-  ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(255,255,255,.55)';
-  for (let i = 0; i < 9; i++) {
-    const y = A - ((s * U * 0.05 + i * A / 9) % A), x = L * (i + 0.5) / 9 + Math.sin(s + i) * 24;
-    ctx.beginPath(); ctx.arc(x, y, U * (0.012 + (i % 3) * 0.006), 0, Math.PI * 2); ctx.stroke();
-  }
-
-  // morros e flores
-  for (const [base, amp, cor, fase] of [[0.76, 0.03, '#9be37e', 1], [0.84, 0.025, '#6fd34c', 3]]) {
-    ctx.beginPath(); ctx.moveTo(0, A);
-    for (let x = 0; x <= L + 20; x += 20) ctx.lineTo(x, morro(x, A * base, U * amp, 7, fase));
-    ctx.lineTo(L, A); ctx.fillStyle = cor; ctx.fill();
-  }
-  for (const f of FLORES) {
-    const x = f.u * L, base = morro(x, A * 0.84, U * 0.025, 7, 3) + U * 0.03 + f.h * U * 0.03;
-    const topo = base - U * 0.07 * f.h, balanco = Math.sin(s * 2 + f.ph) * U * 0.008;
-    ctx.beginPath(); ctx.moveTo(x, base); ctx.lineTo(x + balanco, topo);
-    ctx.lineWidth = U * 0.006; ctx.strokeStyle = '#2f9e44'; ctx.stroke();
-    for (let p = 0; p < 5; p++) {
-      const an = p * Math.PI * 2 / 5;
-      elipse(x + balanco + Math.cos(an) * U * 0.011, topo + Math.sin(an) * U * 0.011, U * 0.009, U * 0.009, f.cor);
+  // chão de blocos
+  const colunas = Math.ceil(L / q) + 1, flores = ['#ff6b6b', '#ffd43b', '#f783ac', '#ffffff', '#b197fc'];
+  for (let i = 0; i < colunas; i++) {
+    const alt = ALTURAS[i % ALTURAS.length], yTopo = A - alt * q;
+    for (let j = 0; j < alt; j++) {
+      const y = A - (j + 1) * q, topo = j === alt - 1;
+      quadrado(i * q, y, q + 1, topo ? b.topo : ((i + j) % 2 ? b.a : b.b));
+      if (topo) { ctx.fillStyle = b.brilho; ctx.fillRect(i * q, Math.round(y), q + 1, Math.round(q * 0.2)); }
     }
-    elipse(x + balanco, topo, U * 0.007, U * 0.007, '#fab005');
+    if (b.deco === 'flor' && i % 4 === 1) {
+      const x0 = i * q + q * 0.4, y0 = yTopo - q * 0.55, p = q * 0.14, cor = flores[(i >> 2) % flores.length];
+      ctx.fillStyle = '#2f9e44'; ctx.fillRect(Math.round(x0 + p * 0.4), Math.round(y0), Math.round(p * 0.4), Math.round(q * 0.55));
+      for (const [dx, dy] of [[0, -1], [-1, 0], [1, 0], [0, 1]]) quadrado(x0 + dx * p, y0 + dy * p, p, cor);
+      quadrado(x0, y0, p, '#fab005');
+    }
+    if (b.deco === 'cacto' && i % 5 === 2) {
+      const x0 = i * q + q * 0.35;
+      ctx.fillStyle = '#2f9e44';
+      ctx.fillRect(Math.round(x0), Math.round(yTopo - q * 1.1), Math.round(q * 0.3), Math.round(q * 1.1));
+      ctx.fillRect(Math.round(x0 - q * 0.25), Math.round(yTopo - q * 0.8), Math.round(q * 0.25), Math.round(q * 0.18));
+      ctx.fillRect(Math.round(x0 - q * 0.25), Math.round(yTopo - q * 0.95), Math.round(q * 0.18), Math.round(q * 0.2));
+      ctx.fillRect(Math.round(x0 + q * 0.3), Math.round(yTopo - q * 0.6), Math.round(q * 0.25), Math.round(q * 0.18));
+      ctx.fillRect(Math.round(x0 + q * 0.37), Math.round(yTopo - q * 0.78), Math.round(q * 0.18), Math.round(q * 0.2));
+    }
   }
+  if (b.deco === 'neve') for (let i = 0; i < 28; i++) {
+    quadrado(((i * 37) % 100) / 100 * L + Math.sin(s + i) * q * 0.2, (s * q * 0.9 + i * A / 28) % A, q * 0.1, '#fff');
+  }
+  if (b.deco === 'flor') for (let i = 0; i < 2; i++) {
+    const x = L * (0.45 + 0.35 * Math.sin(s * 0.35 + i * 2.3)), y = A * (0.5 + 0.08 * Math.sin(s * 0.8 + i));
+    const w = Math.floor(s * 8 + i) % 2 ? q * 0.18 : q * 0.06;
+    ctx.fillStyle = ['#ff8787', '#74c0fc'][i];
+    ctx.fillRect(Math.round(x - w - q * 0.04), Math.round(y), Math.round(w), Math.round(q * 0.14));
+    ctx.fillRect(Math.round(x + q * 0.04), Math.round(y), Math.round(w), Math.round(q * 0.14));
+    ctx.fillStyle = PIXEL; ctx.fillRect(Math.round(x - q * 0.03), Math.round(y), Math.round(q * 0.06), Math.round(q * 0.16));
+  }
+}
 
-  // borboletas
-  for (let i = 0; i < 3; i++) {
-    const x = L * (0.5 + 0.4 * Math.sin(s * 0.3 + i * 2)), y = A * (0.45 + 0.15 * Math.sin(s * 0.5 + i)), asa = Math.abs(Math.sin(s * 12 + i));
-    const cor = ['#ff8787', '#74c0fc', '#ffd43b'][i];
-    for (const lado of [-1, 1]) elipse(x + lado * U * 0.014 * asa, y, U * 0.016 * asa + 1, U * 0.022, cor, lado * 0.4);
-    elipse(x, y, U * 0.004, U * 0.014, '#343a40');
+// fileira de fases ligadas por tracejado: feitas, a atual e as que faltam
+function desenhaNos(x0, x1, y, tam, feitas, atual, agora, desde) {
+  const N = FASES_AMIGOS.length, span = (x1 - x0) / (N - 1);
+  for (let i = 0; i < N; i++) {
+    const x = x0 + span * i, feito = i < feitas, ehAtual = i === atual;
+    if (i) {
+      ctx.fillStyle = feito || ehAtual ? '#ffd43b' : '#868e96';
+      const d = (span - tam * 1.5) / 9;
+      for (let j = 0; j < 5; j++) ctx.fillRect(Math.round(x - span + tam * 0.75 + j * 2 * d), Math.round(y - tam * 0.05), Math.round(d * 1.2), Math.max(2, Math.round(tam * 0.1)));
+    }
+    let t = tam * (ehAtual ? 1 + 0.08 * Math.sin(agora / 250) : 1);
+    if (jogo.recemFeita === i && desde != null) t *= 1 + 0.35 * Math.max(0, Math.sin(Math.min(1, (agora - desde) / 900) * Math.PI));
+    const [corTopo, corCorpo] = feito ? ['#51cf66', '#2b8a3e'] : ehAtual ? ['#ffe066', '#ffd43b'] : ['#868e96', '#495057'];
+    ctx.fillStyle = PIXEL; ctx.fillRect(Math.round(x - t * 0.56), Math.round(y - t * 0.56), Math.round(t * 1.12), Math.round(t * 1.12));
+    ctx.fillStyle = corCorpo; ctx.fillRect(Math.round(x - t / 2), Math.round(y - t / 2), Math.round(t), Math.round(t));
+    ctx.fillStyle = corTopo; ctx.fillRect(Math.round(x - t / 2), Math.round(y - t / 2), Math.round(t), Math.round(t * 0.2));
+    textoPixel(feito || ehAtual ? String(i + 1) : '?', x, y + t * 0.08, t * 0.42, '#212529', 'center', null);
+    if (feito) { estrela(x - t * 0.3, y + t * 0.95, t * 0.22, '#ffd43b'); estrela(x + t * 0.3, y + t * 0.95, t * 0.22, '#ffd43b'); }
   }
+}
+
+function hudAmigos(agora) {
+  const FA = FASES_AMIGOS[jogo.fase], bx = L * 0.02, by = A * 0.02, bw = L * 0.82, bh = A * 0.21;
+  ctx.fillStyle = 'rgba(33,37,41,.82)'; ctx.fillRect(Math.round(bx), Math.round(by), Math.round(bw), Math.round(bh));
+  textoPixel(`FASE ${jogo.fase + 1}  -  PEGUE ${FA.meta} AMIGOS`, bx + bw * 0.03, by + bh * 0.26, A * 0.036, '#ffd43b', 'left', null);
+  desenhaNos(bx + bw * 0.1, bx + bw * 0.9, by + bh * 0.66, A * 0.06, jogo.tela === 'fim' ? jogo.fase + 1 : jogo.fase, jogo.fase, agora, null);
+  const pw = L * 0.34, ph = A * 0.05, px = L / 2 - pw / 2, py = A * 0.9, n = Math.min(jogo.pegosFase, FA.meta);
+  ctx.fillStyle = PIXEL; ctx.fillRect(Math.round(px - 4), Math.round(py - 4), Math.round(pw + 8), Math.round(ph + 8));
+  ctx.fillStyle = '#495057'; ctx.fillRect(Math.round(px), Math.round(py), Math.round(pw), Math.round(ph));
+  ctx.fillStyle = '#51cf66'; ctx.fillRect(Math.round(px), Math.round(py), Math.round(pw * n / FA.meta), Math.round(ph));
+  textoPixel(`${n} / ${FA.meta}`, L / 2, py + ph / 2, ph * 0.5, '#fff', 'center', PIXEL);
+}
+
+function desenhaMapa(agora) {
+  const N = FASES_AMIGOS.length, idx = jogo.zerou ? N - 1 : dados.faseAmigos % N, FA = FASES_AMIGOS[idx];
+  ctx.fillStyle = 'rgba(33,37,41,.95)'; ctx.fillRect(Math.round(L * 0.06), Math.round(A * 0.2), Math.round(L * 0.88), Math.round(A * 0.6));
+  textoPixel(jogo.zerou ? 'VOCE ZEROU O JOGO!' : `FASE ${idx + 1}: ${FA.nome}`, L / 2, A * 0.3, Math.min(U * 0.06, L * 0.04), '#ffd43b', 'center', null);
+  desenhaNos(L * 0.2, L * 0.8, A * 0.5, A * 0.1, jogo.feitasMapa, jogo.zerou ? -1 : jogo.feitasMapa, agora, jogo.mapaDesde);
+  textoPixel(jogo.zerou ? 'TUDO COMPLETO! VAMOS DE NOVO?' : `PEGUE ${FA.meta} AMIGOS`, L / 2, A * 0.67, Math.min(U * 0.04, L * 0.025), '#fff', 'center', null);
+  if (Math.floor(agora / 500) % 2) textoPixel('TOQUE PARA COMECAR', L / 2, A * 0.75, Math.min(U * 0.03, L * 0.02), '#69db7c', 'center', null);
 }
 
 function desenhaAmigos(agora, s) {
   const nivel = amigosNivel();
   // dica no nível 3: caminho de estrelas do cursor até o amigo mais perto
   const parado = agora - Math.max(mouse.mexeuEm, mouse.cliqueEm, cam.mexeuEm, jogo.iniciou);
-  if (nivel === 2 && parado > 6000 && amigos.length) {
+  if (nivel === 2 && parado > 6000 && amigos.length && jogo.tela === 'jogo') {
     const a = amigos.reduce((m, o) => Math.hypot(o.x - mouse.x, o.y - mouse.y) < Math.hypot(m.x - mouse.x, m.y - mouse.y) ? o : m);
     for (let i = 1; i < 8; i++) {
       const p = i / 8;
-      estrela(mouse.x + (a.x - mouse.x) * p, mouse.y + (a.y - mouse.y) * p,
-              U * (0.018 + 0.008 * Math.max(0, Math.sin(s * 8 - i))), '#fff', 0);
+      brilho(mouse.x + (a.x - mouse.x) * p, mouse.y + (a.y - mouse.y) * p, U * (0.018 + 0.008 * Math.max(0, Math.sin(s * 8 - i))), '#fff');
     }
   }
 
   for (const a of [...amigos].sort((p, q) => p.y - q.y)) {
     const festa = a.estado === 'festa', h = Math.abs(Math.sin(a.fase));
-    const pulo = h * a.r * (festa ? 0.8 : a.andando ? 0.3 : 0.05);
-    a.squash = festa ? 0.85 + 0.3 * h : a.andando ? 0.9 + 0.18 * h : 0.97 + 0.04 * Math.sin(s * 3 + a.fase);
     a.humor = festa || a.estado === 'vem' ? 'feliz' : 'normal';
-    a.giro = festa ? Math.sin(a.fase) * 0.2 : a.andando ? Math.sin(a.fase) * 0.05 : 0;
-    a.balanco = Math.sin(s * 4 + a.fase);
-    a.pe = a.andando ? Math.sin(a.fase) : 0;
-    a.braco = festa ? 1.2 + Math.sin(a.fase * 2) * 0.6 : 0.4;
     if (agora > a.proxPisca) { a.piscaAte = agora + 140; a.proxPisca = agora + entre(2500, 5200); }
     a.pisca = agora < a.piscaAte ? 0.1 : 1;
     a.olhaX += (limita((mouse.x - a.x) / (U * 0.4), -1, 1) - a.olhaX) * 0.15;
-    a.olhaY += (limita((mouse.y - a.y) / (U * 0.4), -1, 1) - a.olhaY) * 0.15;
-    elipse(a.x, a.y + a.r * 1.02, a.r * 0.8 * (1 - h * 0.2), a.r * 0.16, 'rgba(0,0,0,.12)');
-    desenhaAmigo(a, a.x, a.y - pulo, a.r);
+    const k = Math.max(3, Math.round(a.r * 2 / 12));
+    // pula em degraus, como num jogo de blocos
+    const pulo = Math.round(h * (festa ? 4 : a.andando ? 1.6 : 0.3)) * k;
+    const larg = 9 * k * (1 - h * 0.15);
+    ctx.fillStyle = 'rgba(0,0,0,.16)'; ctx.fillRect(Math.round(a.x - larg / 2), Math.round(a.y + 5.9 * k), Math.round(larg), k);
+    desenhaAmigo({ ...a, dir: festa && Math.floor(agora / 250) % 2 ? -a.dir : a.dir }, a.x, a.y - pulo, a.r);
     if (festa) for (let i = 0; i < 3; i++) {
       const an = s * 3 + i * 2.1 + a.fase;
       coracao(a.x + Math.cos(an) * a.r * 1.3, a.y - a.r * 0.9 + Math.sin(an * 1.3) * a.r * 0.3, a.r * 0.14, '#ff6b81');
@@ -851,13 +889,21 @@ function desenhaAmigos(agora, s) {
   for (let i = avisos.length - 1; i >= 0; i--) {
     const v = avisos[i], t = (agora - v.desde) / 1400;
     if (t >= 1) { avisos.splice(i, 1); continue; }
-    const tam = U * 0.1 * Math.min(1.15, 0.4 + t * 6);
     ctx.globalAlpha = 1 - t * t * t;
-    ctx.font = `900 ${tam}px "Segoe UI", sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.lineJoin = 'round'; ctx.lineWidth = tam * 0.2; ctx.strokeStyle = '#fff';
-    ctx.strokeText(v.txt, v.x, v.y - t * U * 0.12); ctx.fillStyle = v.cor; ctx.fillText(v.txt, v.x, v.y - t * U * 0.12);
+    textoPixel(v.txt, v.x, v.y - t * U * 0.12, U * 0.05 * Math.min(1.15, 0.4 + t * 6), v.cor);
     ctx.globalAlpha = 1;
   }
+
+  if (jogo.tela === 'jogo' || jogo.tela === 'fim') hudAmigos(agora);
+}
+
+// painéis por cima da festa, para o texto continuar legível
+function painelAmigos(agora) {
+  if (jogo.tela === 'fim') {
+    textoPixel('FASE CONCLUIDA!', L / 2, A * 0.5, Math.min(U * 0.07, L * 0.045), '#ffd43b');
+    for (let i = -1; i <= 1; i++) estrela(L / 2 + i * U * 0.16, A * 0.35 + Math.sin(agora / 200 + i) * U * 0.02, U * 0.06, '#ffd43b');
+  }
+  if (jogo.tela === 'mapa') desenhaMapa(agora);
 }
 
 // ===== Letras (alfabetização) =====
@@ -884,7 +930,7 @@ const NOME_DA_LETRA = { A: 'á', B: 'bê', C: 'cê', D: 'dê', E: 'é', F: 'éfe
 // nomes e progresso ficam só neste computador, nunca no arquivo publicado
 const CHAVE = 'pega-bichinho-dados';
 const dados = { nomeElaA: '', nomeEle: '', familia: '', fase: 0, liberadas: 5, acertos: 0, historico: [],
-                voz: false, musica: true, nivelAmigos: -1, pegos: 0 };
+                voz: false, musica: true, nivelAmigos: -1, pegos: 0, faseAmigos: 0, zeradas: 0 };
 try { Object.assign(dados, JSON.parse(localStorage.getItem(CHAVE)) || {}); } catch {}
 const salvar = () => { try { localStorage.setItem(CHAVE, JSON.stringify(dados)); } catch {} };
 
@@ -1074,6 +1120,7 @@ function abrirPais() {
   campo('fase').innerHTML = FASES.map((f, i) => `<option value="${i}">${f.nome}</option>`).join('');
   campo('fase').value = dados.fase;
   campo('nivelAmigos').value = dados.nivelAmigos;
+  campo('faseAmigos').value = dados.faseAmigos % FASES_AMIGOS.length;
   campo('musica').checked = dados.musica;
   campo('voz').checked = dados.voz;
   painel.style.display = 'block';
@@ -1083,12 +1130,13 @@ campo('salvarPais').addEventListener('click', () => {
   if (fase !== dados.fase) dados.historico = [];
   Object.assign(dados, { nomeElaA: campo('nomeElaA').value.trim(), nomeEle: campo('nomeEle').value.trim(),
                          familia: campo('familia').value.trim(), fase,
-                         nivelAmigos: Number(campo('nivelAmigos').value),
+                         nivelAmigos: Number(campo('nivelAmigos').value), faseAmigos: Number(campo('faseAmigos').value),
                          musica: campo('musica').checked, voz: campo('voz').checked });
   salvar(); painel.style.display = 'none';
 });
 campo('zerar').addEventListener('click', () => {
-  Object.assign(dados, { fase: 0, liberadas: 5, acertos: 0, historico: [], pegos: 0 });
+  Object.assign(dados, { fase: 0, liberadas: 5, acertos: 0, historico: [], pegos: 0, faseAmigos: 0 });
+  campo('faseAmigos').value = 0;
   campo('fase').value = 0; salvar();
 });
 
@@ -1229,13 +1277,16 @@ function atualiza(dt, agora) {
 }
 
 // ===== Desenho =====
-function estrela(x, y, r, cor, giro) {
-  ctx.beginPath();
-  for (let i = 0; i < 10; i++) {
-    const a = giro + i * Math.PI / 5, raio = i % 2 ? r * 0.45 : r;
-    ctx.lineTo(x + Math.cos(a) * raio, y + Math.sin(a) * raio);
-  }
-  ctx.closePath(); ctx.fillStyle = cor; ctx.fill();
+// estrela e brilho feitos de quadradinhos, como o resto do jogo
+const ESTRELA_PX = ['....x....', '....x....', '...xxx...', 'xxxxxxxxx', '.xxxxxxx.', '..xxxxx..', '..xx.xx..', '.xx...xx.', '.x.....x.'];
+const BRILHO_PX = ['...x...', '...x...', '..xxx..', 'xxxxxxx', '..xxx..', '...x...', '...x...'];
+function estrela(x, y, r, cor) {
+  const k = Math.max(2, Math.round(r * 2 / 9));
+  sprite(ESTRELA_PX, { x: cor }, x - 4.5 * k, y - 4.5 * k, k, false, PIXEL);
+}
+function brilho(x, y, r, cor) {
+  const k = Math.max(2, Math.round(r * 2 / 7));
+  sprite(BRILHO_PX, { x: cor }, x - 3.5 * k, y - 3.5 * k, k, false, null);
 }
 
 function emoji(icone, x, y, tam, angulo = 0, escala = 1) {
@@ -1278,32 +1329,27 @@ function desenha(agora) {
   } else if (estado === 'inicio' || estado === 'letras') {
     cenarioDeBlocos(s);
   } else if (estado === 'amigos') {
-    cenarioVivo(agora, s);
+    cenarioPixel(agora, s, FASES_AMIGOS[jogo.tela === 'mapa' ? dados.faseAmigos % FASES_AMIGOS.length : jogo.fase].bioma);
   } else {
-    // grama
-    ctx.fillStyle = '#7ed957';
-    ctx.beginPath(); ctx.moveTo(0, A);
-    for (let x = 0; x <= L + 40; x += 40) ctx.lineTo(x, A * 0.82 + Math.sin(x / L * 9) * U * 0.03);
-    ctx.lineTo(L, A); ctx.fill();
+    cenarioPixel(agora, s, 0);
   }
 
   for (const o of ondas) {
     if (o.r <= 0) continue;
-    ctx.beginPath(); ctx.arc(o.x, o.y, o.r, 0, Math.PI * 2);
-    ctx.lineWidth = U * 0.035; ctx.strokeStyle = o.cor; ctx.stroke();
+    ctx.lineWidth = Math.max(3, Math.round(U * 0.025)); ctx.strokeStyle = o.cor;
+    ctx.strokeRect(Math.round(o.x - o.r), Math.round(o.y - o.r), Math.round(o.r * 2), Math.round(o.r * 2));
   }
 
   if (estado === 'amigos') desenhaAmigos(agora, s);
 
   if (estado === 'inicio') {
-    texto('Vamos brincar!', A * 0.21, U * 0.11, '#ff3d6e');
+    textoPixel('VAMOS BRINCAR!', L / 2, A * 0.21, Math.min(U * 0.07, L * 0.045), '#ffd43b');
     for (const c of cartoes()) {
       const cx = c.x + c.w / 2, cy = c.y + c.h / 2, sobre = dentroDe(c) ? 1.06 : 1;
       bloco(cx, cy, c.w * sobre, c.cor, c.sombra);
       if (c.icone === 'amigo') {
-        desenhaAmigo({ t: AMIGOS[Math.floor(s / 2) % AMIGOS.length], squash: 1 + Math.sin(s * 4) * 0.05, humor: 'feliz', dir: 1,
-          pisca: 1, olhaX: 0, olhaY: 0, balanco: Math.sin(s * 4), pe: 0, braco: 0.9, giro: Math.sin(s * 3) * 0.08 },
-          cx, cy - c.w * 0.1, c.w * 0.24);
+        desenhaAmigo({ t: AMIGOS[Math.floor(s / 2) % AMIGOS.length], humor: 'feliz', dir: 1, pisca: 1, olhaX: 0 },
+          cx, cy - c.w * 0.1 - Math.round(Math.abs(Math.sin(s * 4)) * 2) * 6, c.w * 0.24);
       } else emoji(c.icone, cx, cy - c.w * 0.12, c.w * 0.4, Math.sin(s * 2) * 0.06);
       ctx.fillStyle = '#212529'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       ctx.font = `900 ${c.w * 0.14}px "Segoe UI", sans-serif`;
@@ -1379,10 +1425,11 @@ function desenha(agora) {
   for (const p of particulas) {
     ctx.globalAlpha = Math.min(1, p.vida);
     if (p.coracao) coracao(p.x, p.y, p.r, p.cor);
-    else if (p.estrela) estrela(p.x, p.y, p.r * 1.5, p.cor, p.giro);
-    else { ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fillStyle = p.cor; ctx.fill(); }
+    else if (p.estrela) brilho(p.x, p.y, p.r * 1.5, p.cor);
+    else quadrado(p.x - p.r, p.y - p.r, p.r * 2, p.cor);
   }
   ctx.globalAlpha = 1;
+  if (estado === 'amigos') painelAmigos(agora);
 
   // parado: mostra o caminho do mouse até o bichinho
   const esperando = estado === 'caca' &&
@@ -1412,8 +1459,7 @@ function desenha(agora) {
   // cursor gigante, que cresce quando a mão mexe
   const mexendo = agora - mouse.mexeuEm < 150;
   const r = U * (mexendo ? 0.075 : 0.055 + Math.sin(s * 5) * 0.006);
-  estrela(mouse.x, mouse.y, r * 1.3, '#fff', -Math.PI / 2);
-  estrela(mouse.x, mouse.y, r, '#ffcc00', -Math.PI / 2);
+  estrela(mouse.x, mouse.y, r * 1.15, '#ffd43b');
 }
 
 let antes = performance.now();
